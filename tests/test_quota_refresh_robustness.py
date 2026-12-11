@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""额度刷新健壮性：串行刷新、瞬时失败自愈、登录提示快速失败。"""
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import agykeep as agy  # noqa: E402
+
+
+def make_store(count: int = 4) -> dict:
+    return {"active": "a0", "accounts": {
+        f"a{i}": {"id": f"a{i}", "email": f"a{i}@example.com"} for i in range(count)}}
+
+
+class SerialRefreshTest(unittest.TestCase):
+    """quota_all 串行执行：并发跑官方 agy 是超时的根因。"""
+
+    def setUp(self):
+        self._orig = agy.quota_for
+
+    def tearDown(self):
+        agy.quota_for = self._orig
+
+    def test_no_overlapping_usage_queries(self):
+        inflight = {"now": 0, "peak": 0}
+
+        def fake(store, acct, force=False):
+            inflight["now"] += 1
+            inflight["peak"] = max(inflight["peak"], inflight["now"])
+            time.sleep(0.02)
+            inflight["now"] -= 1
+            return {"groups": [], "models": [], "has_5h": False}
+
+        agy.quota_for = fake
+        out = agy.quota_all(make_store(5), force=True)
+        self.assertEqual(len(out), 5)
+        self.assertEqual(inflight["peak"], 1)
+
+    def test_failure_does_not_abort_remaining_accounts(self):
+        def fake(store, acct, force=False):
+            if acct["id"] == "a1":
+                raise RuntimeError("boom")
+            return {"groups": [], "models": []}
+
+        agy.quota_for = fake
+        out = agy.quota_all(make_store(3), force=True)
+        self.assertIn("boom", out["a1"].get("error", ""))
+        self.assertIn("a2", out)
+
+
+class ReauthSelfHealTest(unittest.TestCase):
+    """取回额度即证明凭据可用，必须清掉之前留下的重登标记。"""
+
+    def test_successful_fetch_clears_requires_reauth(self):
+        acct = {"id": "a1", "requires_reauth": True, "reauth_reason": "瞬时失败",
+                "credential": {"token": {"access_token": "a", "refresh_token": "r"}}}
+        old = agy._run_usage
+        agy._run_usage = lambda cred: (cred, "Gemini Models\tWeekly Limit Remaining\t50%\t")
+        try:
+            agy.fetch_quota({"accounts": {"a1": acct}}, acct, persist=False)
+        finally:
+            agy._run_usage = old
+        self.assertFalse(acct.get("requires_reauth"))
+        self.assertNotIn("reauth_reason", acct)
+
+    def test_repeated_reauth_still_marks_account(self):
+        acct = {"id": "a1", "credential": {"token": {"access_token": "a", "refresh_token": "r"}}}
+
+        def boom(cred):
+            raise agy.ReauthNeeded("refresh_token 失效")
+
+        old = agy._run_usage
+        agy._run_usage = boom
+        try:
+            agy.fetch_quota({"accounts": {"a1": acct}}, acct, persist=False)
+        finally:
+            agy._run_usage = old
+        self.assertTrue(acct.get("requires_reauth"))
+
+
+class LoginPromptFastFailTest(unittest.TestCase):
+    """官方 agy 的登录提示要立刻识别，不能白等到超时。"""
+
+    def test_markers_detected(self):
+        for line in ("Authentication required. Please visit the URL to log in:",
+                     "open https://accounts.google.com/o/oauth2/auth?client_id=x",
+                     "Please visit the URL to log in"):
+            self.assertTrue(agy._login_prompted(line), line)
+
+    def test_normal_output_not_mistaken(self):
+        for line in ("Gemini Models\tWeekly Limit Remaining\t74%",
+                     "Claude and GPT models\tFive Hour Limit Remaining\tdisabled"):
+            self.assertFalse(agy._login_prompted(line), line)
+
+
+class ReauthRetryTest(unittest.TestCase):
+    """一次瞬时登录失败不该把好账号钉成「需重新登录」。"""
+
+    def setUp(self):
+        self._orig_once = agy._run_usage_once
+        self._orig_sleep = agy.time.sleep
+        self._env = {k: os.environ.pop(k, None) for k in ("AGYKEEP_TESTING", "TESTING")}
+        agy.time.sleep = lambda _s: None
+
+    def tearDown(self):
+        agy._run_usage_once = self._orig_once
+        agy.time.sleep = self._orig_sleep
+        for k, v in self._env.items():
+            if v is not None:
+                os.environ[k] = v
+
+    def test_retries_once_then_recovers(self):
+        calls = {"n": 0}
+
+        def flaky(cred):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise agy.ReauthNeeded("瞬时")
+            return cred, "ok"
+
+        agy._run_usage_once = flaky
+        self.assertEqual(agy._run_usage({"token": {}})[1], "ok")
+        self.assertEqual(calls["n"], 2)
+
+    def test_gives_up_after_retry(self):
+        calls = {"n": 0}
+
+        def boom(cred):
+            calls["n"] += 1
+            raise agy.ReauthNeeded("一直失败")
+
+        agy._run_usage_once = boom
+        with self.assertRaises(agy.ReauthNeeded):
+            agy._run_usage({"token": {}})
+        self.assertEqual(calls["n"], agy._USAGE_REAUTH_RETRIES + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

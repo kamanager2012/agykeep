@@ -1,7 +1,6 @@
 """凭据续期、版本探测与额度获取。"""
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import os
 import re
@@ -22,7 +21,20 @@ from . import util as mod_util
 
 # ---------------------------------------------------------------- 官方 agy 额度 / 续期
 
-_USAGE_TIMEOUT = 40
+_USAGE_TIMEOUT = 90
+
+# 官方 agy 在凭据失效时会先在 stderr 打印登录提示、再等浏览器回调；
+# 白等到超时只能得到一句「超时（90s）」，看不出真正原因。看到这些标记
+# 就立刻终止，把「需要重新登录」报出来。
+_LOGIN_PROMPT_MARKERS = (
+    "authentication required",
+    "please visit the url to log in",
+    "accounts.google.com/o/oauth2/auth",
+)
+
+# 登录提示可能来自一次性的瞬时失败（实测同一账号几分钟后自愈），
+# 先重试一次再判定需要重新登录，避免把好账号钉成「需重新登录」。
+_USAGE_REAUTH_RETRIES = 1
 
 
 def _usage_env(home: Path) -> dict:
@@ -63,27 +75,59 @@ def _read_usage_token(home: Path) -> dict | None:
     return data
 
 
-def _run_usage(cred: dict) -> tuple[dict, str]:
-    """在一个隔离 HOME 里运行官方 `agy -p /usage`，返回（可能续期后的凭据, 输出）。
+def _login_prompted(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in _LOGIN_PROMPT_MARKERS)
 
-    这是唯一的额度/续期入口：不再直接调用每日云代码 API，也不再拿
-    client_id/client_secret 去 Google 换 token。
-    """
-    if os.environ.get("AGYKEEP_TESTING") == "1" or os.environ.get("TESTING") == "1":
-        raise RuntimeError("测试模式拒绝启动官方 agy；请 mock _run_usage")
+
+def _run_usage_once(cred: dict) -> tuple[dict, str]:
     home = Path(tempfile.mkdtemp(prefix="agykeep-usage-"))
     try:
         _write_usage_token(home, cred)
+        # 用 Popen + 流式读 stderr：登录提示一出现就杀掉进程，不必耗满超时。
+        proc = subprocess.Popen(
+            [mod_conversations.agy_binary(), "-p", "/usage"],
+            cwd=str(home), env=_usage_env(home), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, errors="replace", bufsize=1)
+        chunks: dict[str, list] = {"out": [], "err": []}
+        prompted = threading.Event()
+
+        def _pump(key: str, stream) -> None:
+            try:
+                for line in stream:
+                    chunks[key].append(line)
+                    if key == "err" and _login_prompted(line):
+                        prompted.set()
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        break
+            except (OSError, ValueError):
+                pass
+
+        readers = [threading.Thread(target=_pump, args=(key, stream), daemon=True)
+                   for key, stream in (("out", proc.stdout), ("err", proc.stderr))]
+        for reader in readers:
+            reader.start()
         try:
-            proc = subprocess.run(
-                [mod_conversations.agy_binary(), "-p", "/usage"],
-                cwd=str(home), env=_usage_env(home), stdin=subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=_USAGE_TIMEOUT)
+            code = proc.wait(timeout=_USAGE_TIMEOUT)
         except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.wait()
             raise RuntimeError("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT)
-        output = (proc.stdout or "").strip()
-        detail = ((proc.stderr or "").strip() or output)[-1200:]
-        if proc.returncode != 0:
+        for reader in readers:
+            reader.join(timeout=5)
+        output = "".join(chunks["out"]).strip()
+        detail = ("".join(chunks["err"]).strip() or output)[-1200:]
+        if prompted.is_set():
+            raise mod_oauth.ReauthNeeded(
+                "官方 agy 无法使用该凭据（需要重新登录）：" + detail[-500:])
+        if code != 0:
             low = detail.lower()
             if ("not eligible" in low or "permission_denied" in low
                     or "tos_violation" in low):
@@ -93,11 +137,30 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
                 raise mod_oauth.ReauthNeeded(
                     "官方 agy 无法使用该凭据（需要重新登录）：" + detail[-500:])
             raise RuntimeError("官方 agy -p /usage 失败（退出码 %s）：%s"
-                               % (proc.returncode, detail[-500:]))
+                               % (code, detail[-500:]))
         updated = _read_usage_token(home) or cred
         return updated, output
     finally:
         shutil.rmtree(home, ignore_errors=True)
+
+
+def _run_usage(cred: dict) -> tuple[dict, str]:
+    """在一个隔离 HOME 里运行官方 `agy -p /usage`，返回（可能续期后的凭据, 输出）。
+
+    这是唯一的额度/续期入口：不再直接调用每日云代码 API，也不再拿
+    client_id/client_secret 去 Google 换 token。
+    """
+    if os.environ.get("AGYKEEP_TESTING") == "1" or os.environ.get("TESTING") == "1":
+        raise RuntimeError("测试模式拒绝启动官方 agy；请 mock _run_usage")
+    attempts = _USAGE_REAUTH_RETRIES + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return _run_usage_once(cred)
+        except mod_oauth.ReauthNeeded:
+            if attempt >= attempts:
+                raise
+            time.sleep(0.5)
+    raise RuntimeError("官方 agy -p /usage 未执行")
 
 
 def refresh_credential(cred: dict) -> dict:
@@ -624,6 +687,28 @@ def _mark_usage_reauth(acct: dict, reason: str, persist: bool) -> None:
             real["reauth_reason"] = reason
 
 
+def _clear_usage_reauth(acct: dict, persist: bool) -> None:
+    """额度取回成功说明凭据可用：清掉之前（可能是瞬时失败）留下的重登标记。
+
+    `requires_reauth` 只写不清时，一次瞬时失败会让账号永久退出推荐、切号也被拦，
+    只能靠 CLI `refresh` 或重新导入才解得开。
+    """
+    if not (acct.get("requires_reauth") or acct.get("reauth_reason")):
+        return
+    acct["requires_reauth"] = False
+    acct.pop("reauth_reason", None)
+    if not persist:
+        return
+    aid = acct.get("id")
+    if not aid:
+        return
+    with mod_accounts.store_txn() as fresh:
+        real = (fresh.get("accounts") or {}).get(aid)
+        if real:
+            real["requires_reauth"] = False
+            real.pop("reauth_reason", None)
+
+
 def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
     """通过官方 `agy -p /usage` 取额度；不再直连 Google 内部接口。"""
     cred = acct.get("credential") or {}
@@ -640,6 +725,7 @@ def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
     except Exception as exc:
         return {"error": str(exc)[:500], "groups": [], "plan": None, "tier": None}
 
+    _clear_usage_reauth(acct, persist)
     if ((updated.get("token") or {}).get("access_token")
             and updated.get("token") != cred.get("token")):
         _mark_usage_credential(acct, updated, persist)
@@ -738,15 +824,14 @@ def quota_all(store: dict, force: bool = False, account_ids=None) -> dict[str, d
     if not accounts:
         return {}
     out: dict[str, dict] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(accounts))) as pool:
-        futures = {pool.submit(quota_for, store, a, force): a for a in accounts}
-        for fut in concurrent.futures.as_completed(futures):
-            acct = futures[fut]
-            try:
-                out[acct["id"]] = fut.result()
-            except Exception as exc:
-                out[acct["id"]] = {"error": str(exc), "groups": [], "plan": None,
-                                   "tier": None, "_ts": mod_util.now()}
+    # 串行刷新：并发跑官方 agy 会把单次调用从 ~8s 拖到 20s+，尾部直接顶满超时，
+    # 失败账号还会被误标「已过期」。这是用户手动触发的低频操作，稳定性优先。
+    for acct in accounts:
+        try:
+            out[acct["id"]] = quota_for(store, acct, force)
+        except Exception as exc:
+            out[acct["id"]] = {"error": str(exc), "groups": [], "plan": None,
+                               "tier": None, "_ts": mod_util.now()}
     return out
 
 
