@@ -813,16 +813,16 @@ async function showDetail(id) {
     '<h2 style="margin-top:16px">备注与停用</h2>' +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
       '<input id="labelInput" value="' + esc(a.label || '') + '" placeholder="自定义备注（如：工作号/备用）" ' +
-        'style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)">' +
+        'style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text)">' +
       '<button onclick="saveLabel(' + jsArg(a.id) + ')">保存备注</button>' +
       '<button class="' + (a.disabled ? '' : 'warn') + '" onclick="toggleDisabled(' + jsArg(a.id) + ', ' + (a.disabled ? 'false' : 'true') + ', this)">' +
         (a.disabled ? '取消停用' : '停用账号') + '</button>' +
     '</div>' +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
       '<input id="groupInput" value="' + esc(a.group || '') + '" placeholder="分组（如：工作 / 备用）" ' +
-        'style="width:160px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)">' +
+        'style="width:160px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text)">' +
       '<input id="tagsInput" value="' + esc((a.tags || []).join(', ')) + '" placeholder="标签，逗号分隔" ' +
-        'style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)">' +
+        'style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text)">' +
       '<button onclick="saveOrganization(' + jsArg(a.id) + ')">保存分组/标签</button>' +
     '</div>' +
     '<div class="notice">停用的账号不再参与「最佳账号推荐」；切换仍可用（手动指定）。</div>' +
