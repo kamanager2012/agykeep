@@ -75,7 +75,9 @@ class AccountOrganizationTest(unittest.TestCase):
         store["accounts"] = {"a1": account("a1", "one@example.com"),
                              "a2": account("a2", "two@example.com"),
                              "a3": account("a3", "three@example.com")}
-        with mock.patch.object(agy, "quota_for", side_effect=lambda store, acct, force=False: {"id": acct["id"]}):
+        with mock.patch.object(
+                agy, "quota_for",
+                side_effect=lambda store, acct, force=False, deadline=None: {"id": acct["id"]}):
             out = agy.quota_all(store, force=True, account_ids=["a1", "a3", "a1"])
         self.assertEqual(set(out), {"a1", "a3"})
 

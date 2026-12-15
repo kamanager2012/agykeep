@@ -46,7 +46,7 @@ class QuotaRefreshSingleTest(unittest.TestCase):
         self._orig = {"quota_for": agy.quota_for, "quota_all": agy.quota_all,
                       "record_quota_history": agy.record_quota_history,
                       "notify_if_enabled": agy.notify_if_enabled}
-        agy.quota_for = lambda store_, acct_, force=False: (
+        agy.quota_for = lambda store_, acct_, force=False, deadline=None: (
             self.calls["one"].append((acct_["id"], force)) or
             {"groups": [], "models": [], "tier_kind": "pro", "has_5h": True})
         agy.quota_all = lambda store_, force=False: (
@@ -118,7 +118,7 @@ class QuotaRefreshSingleTest(unittest.TestCase):
         self.assertEqual(data["failed"], [["a1", "x"], ["a2", "y"]])
 
     def test_single_account_failure_is_reported(self):
-        agy.quota_for = lambda store_, acct_, force=False: {
+        agy.quota_for = lambda store_, acct_, force=False, deadline=None: {
             "groups": [], "error": "single boom"}
         status, data = self.post("/api/quota/refresh?id=a1")
         self.assertEqual(status, 200)

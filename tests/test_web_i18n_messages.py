@@ -114,6 +114,10 @@ class ComposedMessageTranslationTest(unittest.TestCase):
             "开终端失败：foo，已复制命令": "Failed to open a terminal: foo, command copied",
             "登录失败：账号不存在": "Login failed: Account not found",
             "检查失败：禁止跨站访问": "Check failed: Cross-site access denied",
+            "整批额度刷新超过总时限":
+                "Batch quota refresh exceeded the total time limit",
+            "Refreshed 3 accounts, 4 failed: 整批额度刷新超过总时限":
+                "Refreshed 3 accounts, 4 failed: Batch quota refresh exceeded the total time limit",
         }
         got = translate(list(expected))
         for (chinese, want), got_text in zip(expected.items(), got):

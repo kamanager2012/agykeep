@@ -30,7 +30,7 @@ class SerialRefreshTest(unittest.TestCase):
     def test_no_overlapping_usage_queries(self):
         inflight = {"now": 0, "peak": 0}
 
-        def fake(store, acct, force=False):
+        def fake(store, acct, force=False, deadline=None):
             inflight["now"] += 1
             inflight["peak"] = max(inflight["peak"], inflight["now"])
             time.sleep(0.02)
@@ -43,7 +43,7 @@ class SerialRefreshTest(unittest.TestCase):
         self.assertEqual(inflight["peak"], 1)
 
     def test_failure_does_not_abort_remaining_accounts(self):
-        def fake(store, acct, force=False):
+        def fake(store, acct, force=False, deadline=None):
             if acct["id"] == "a1":
                 raise RuntimeError("boom")
             return {"groups": [], "models": []}

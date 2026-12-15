@@ -238,6 +238,7 @@ const EN_TEXT = {
   '刷新失败：': 'Refresh failed: ', '操作失败：': 'Action failed: ',
   '导出失败：': 'Export failed: ', '复制失败：': 'Copy failed: ',
   '复制失败，请手动复制：': 'Copy failed, please copy manually: ',
+  '整批额度刷新超过总时限': 'Batch quota refresh exceeded the total time limit',
   '读取失败：': 'Failed to load: ', '排序失败：': 'Sort failed: ',
   '清空失败：': 'Clear failed: ', '实例操作失败：': 'Instance action failed: ',
   '读取对话失败：': 'Failed to read the conversation: ',

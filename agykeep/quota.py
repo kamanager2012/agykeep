@@ -37,6 +37,11 @@ _LOGIN_PROMPT_MARKERS = (
 # 先重试一次再判定需要重新登录，避免把好账号钉成「需重新登录」。
 _USAGE_REAUTH_RETRIES = 1
 
+# 批量刷新所有账号时的总时间预算。单号最坏 90s，7 个账号串行最坏可达
+# 10 分钟；页面请求不应无限等待，超预算后剩余账号直接标注失败、不再启动新拉取。
+_QUOTA_ALL_TIMEOUT = 180
+_QUOTA_ALL_TIMEOUT_ERROR = "整批额度刷新超过总时限"
+
 
 def _usage_env(home: Path) -> dict:
     """隔离的官方 agy 运行环境：不读写用户真实 HOME/钥匙串。"""
@@ -97,7 +102,11 @@ def _kill_usage_process(proc) -> None:
         pass
 
 
-def _run_usage_once(cred: dict) -> tuple[dict, str]:
+def _run_usage_once(cred: dict, timeout: float | None = None,
+                    timeout_error: str | None = None) -> tuple[dict, str]:
+    wait_timeout = _USAGE_TIMEOUT if timeout is None else max(0.0, float(timeout))
+    if wait_timeout <= 0:
+        raise RuntimeError(timeout_error or ("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT))
     home = Path(tempfile.mkdtemp(prefix="agykeep-usage-"))
     try:
         _write_usage_token(home, cred)
@@ -126,12 +135,13 @@ def _run_usage_once(cred: dict) -> tuple[dict, str]:
         for reader in readers:
             reader.start()
         try:
-            code = proc.wait(timeout=_USAGE_TIMEOUT)
+            code = proc.wait(timeout=wait_timeout)
         except subprocess.TimeoutExpired:
             # agy 可能再派生子进程；只杀父进程会让子进程继续占着旧凭据跑。
             _kill_usage_process(proc)
             proc.wait()
-            raise RuntimeError("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT)
+            raise RuntimeError(
+                timeout_error or ("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT))
         for reader in readers:
             reader.join(timeout=5)
         output = "".join(chunks["out"]).strip()
@@ -156,22 +166,44 @@ def _run_usage_once(cred: dict) -> tuple[dict, str]:
         shutil.rmtree(home, ignore_errors=True)
 
 
-def _run_usage(cred: dict) -> tuple[dict, str]:
+def _run_usage(cred: dict, timeout: float | None = None,
+               timeout_error: str | None = None) -> tuple[dict, str]:
     """在一个隔离 HOME 里运行官方 `agy -p /usage`，返回（可能续期后的凭据, 输出）。
 
     这是唯一的额度/续期入口：不再直接调用每日云代码 API，也不再拿
     client_id/client_secret 去 Google 换 token。
+    timeout/timeout_error 供批量刷新使用：本次调用（含重试）共享该预算。
     """
     if os.environ.get("AGYKEEP_TESTING") == "1" or os.environ.get("TESTING") == "1":
         raise RuntimeError("测试模式拒绝启动官方 agy；请 mock _run_usage")
     attempts = _USAGE_REAUTH_RETRIES + 1
+    deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+    default_error = "官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT
     for attempt in range(1, attempts + 1):
+        wait_timeout = None
+        attempt_error = None
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(timeout_error or default_error)
+            wait_timeout = min(_USAGE_TIMEOUT, remaining)
+            attempt_error = timeout_error if remaining <= _USAGE_TIMEOUT else None
         try:
-            return _run_usage_once(cred)
+            if wait_timeout is None:
+                return _run_usage_once(cred)
+            return _run_usage_once(cred, timeout=wait_timeout,
+                                   timeout_error=attempt_error)
         except mod_oauth.ReauthNeeded:
             if attempt >= attempts:
                 raise
-            time.sleep(0.5)
+            if deadline is None:
+                time.sleep(0.5)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                # 预算已尽，不能再重试；报总时限，避免把瞬时登录提示钉到账号上。
+                raise RuntimeError(timeout_error or default_error)
+            time.sleep(min(0.5, remaining))
     raise RuntimeError("官方 agy -p /usage 未执行")
 
 
@@ -721,7 +753,9 @@ def _clear_usage_reauth(acct: dict, persist: bool) -> None:
             real.pop("reauth_reason", None)
 
 
-def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
+def fetch_quota(store: dict, acct: dict, persist: bool = False,
+                timeout: float | None = None,
+                timeout_error: str | None = None) -> dict:
     """通过官方 `agy -p /usage` 取额度；不再直连 Google 内部接口。"""
     cred = acct.get("credential") or {}
     if not ((cred.get("token") or {}).get("access_token")
@@ -729,7 +763,11 @@ def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
         return {"error": "凭据为空，需要重新登录", "groups": [], "plan": None,
                 "tier": None, "requires_reauth": True}
     try:
-        updated, output = _run_usage(cred)
+        if timeout is None:
+            updated, output = _run_usage(cred)
+        else:
+            updated, output = _run_usage(cred, timeout=timeout,
+                                         timeout_error=timeout_error)
     except mod_oauth.ReauthNeeded as exc:
         _mark_usage_reauth(acct, str(exc), persist)
         return {"error": str(exc), "groups": [], "plan": None, "tier": None,
@@ -809,7 +847,14 @@ def _quota_cache_save(force: bool = False) -> None:
 
 
 
-def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
+def _quota_failure(message: str) -> dict:
+    return {"error": message, "groups": [], "plan": None, "tier": None,
+            "_ts": mod_util.now()}
+
+
+def quota_for(store: dict, acct: dict, force: bool = False, *,
+              deadline: float | None = None) -> dict:
+    """单账号额度；deadline（time.monotonic 绝对时间）限制排队与真实拉取。"""
     aid = acct["id"]
     _quota_cache_ensure_loaded()
     with mod_state._quota_lock:
@@ -822,8 +867,29 @@ def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
     # 同一进程只允许一个真实拉取：页面多开、单号刷新与批量刷新撞车时各自启动
     # `agy -p /usage`，会把单次从 ~8s 拖过 90s 超时并误标「需重新登录」。
     # 缓存命中在上面已返回，这里只串行化网络/子进程部分。
-    with mod_state._QUOTA_REFRESH_LOCK:
-        data = fetch_quota(store, acct, persist=True)
+    locked = False
+    if deadline is None:
+        mod_state._QUOTA_REFRESH_LOCK.acquire()
+        locked = True
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            locked = mod_state._QUOTA_REFRESH_LOCK.acquire(timeout=remaining)
+        if not locked:
+            data = _quota_failure(_QUOTA_ALL_TIMEOUT_ERROR)
+    if locked:
+        try:
+            if deadline is None:
+                data = fetch_quota(store, acct, persist=True)
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    data = _quota_failure(_QUOTA_ALL_TIMEOUT_ERROR)
+                else:
+                    data = fetch_quota(store, acct, persist=True, timeout=remaining,
+                                       timeout_error=_QUOTA_ALL_TIMEOUT_ERROR)
+        finally:
+            mod_state._QUOTA_REFRESH_LOCK.release()
     data["_ts"] = mod_util.now()
     with mod_state._quota_lock:
         mod_state._quota_cache[aid] = data
@@ -832,22 +898,29 @@ def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
 
 
 
-def quota_all(store: dict, force: bool = False, account_ids=None) -> dict[str, dict]:
+def quota_all(store: dict, force: bool = False, account_ids=None,
+              total_timeout: float | None = None) -> dict[str, dict]:
+    """串行刷新账号；整批共享 total_timeout（默认 _QUOTA_ALL_TIMEOUT 秒）。
+
+    超预算后 quota_for 不再等待锁或启动新拉取：命中新鲜缓存的账号仍可返回
+    缓存，否则记为超时错误。
+    """
     accounts = list(store["accounts"].values())
     if account_ids is not None:
         wanted = set(account_ids)
         accounts = [a for a in accounts if a["id"] in wanted]
     if not accounts:
         return {}
+    budget = _QUOTA_ALL_TIMEOUT if total_timeout is None else float(total_timeout)
+    deadline = time.monotonic() + budget
     out: dict[str, dict] = {}
     # 串行刷新：并发跑官方 agy 会把单次调用从 ~8s 拖到 20s+，尾部直接顶满超时，
     # 失败账号还会被误标「已过期」。这是用户手动触发的低频操作，稳定性优先。
     for acct in accounts:
         try:
-            out[acct["id"]] = quota_for(store, acct, force)
+            out[acct["id"]] = quota_for(store, acct, force, deadline=deadline)
         except Exception as exc:
-            out[acct["id"]] = {"error": str(exc), "groups": [], "plan": None,
-                               "tier": None, "_ts": mod_util.now()}
+            out[acct["id"]] = _quota_failure(str(exc))
     return out
 
 
