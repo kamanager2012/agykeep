@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +81,22 @@ def _login_prompted(text: str) -> bool:
     return any(marker in low for marker in _LOGIN_PROMPT_MARKERS)
 
 
+def _kill_usage_process(proc) -> None:
+    """结束整个 agy 进程组。start_new_session 后 pgid == pid，子孙进程一起收掉。"""
+    try:
+        if os.name == "posix" and os.getpgid(proc.pid) == proc.pid:
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+        return
+    except OSError:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def _run_usage_once(cred: dict) -> tuple[dict, str]:
     home = Path(tempfile.mkdtemp(prefix="agykeep-usage-"))
     try:
@@ -89,7 +106,7 @@ def _run_usage_once(cred: dict) -> tuple[dict, str]:
             [mod_conversations.agy_binary(), "-p", "/usage"],
             cwd=str(home), env=_usage_env(home), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, errors="replace", bufsize=1)
+            text=True, errors="replace", bufsize=1, start_new_session=True)
         chunks: dict[str, list] = {"out": [], "err": []}
         prompted = threading.Event()
 
@@ -99,10 +116,7 @@ def _run_usage_once(cred: dict) -> tuple[dict, str]:
                     chunks[key].append(line)
                     if key == "err" and _login_prompted(line):
                         prompted.set()
-                        try:
-                            proc.kill()
-                        except OSError:
-                            pass
+                        _kill_usage_process(proc)
                         break
             except (OSError, ValueError):
                 pass
@@ -114,10 +128,8 @@ def _run_usage_once(cred: dict) -> tuple[dict, str]:
         try:
             code = proc.wait(timeout=_USAGE_TIMEOUT)
         except subprocess.TimeoutExpired:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            # agy 可能再派生子进程；只杀父进程会让子进程继续占着旧凭据跑。
+            _kill_usage_process(proc)
             proc.wait()
             raise RuntimeError("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT)
         for reader in readers:
@@ -807,7 +819,11 @@ def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
         stale_schema = cached is not None and "models" not in (cached or {})
         if fresh and not stale_schema:
             return cached
-    data = fetch_quota(store, acct, persist=True)
+    # 同一进程只允许一个真实拉取：页面多开、单号刷新与批量刷新撞车时各自启动
+    # `agy -p /usage`，会把单次从 ~8s 拖过 90s 超时并误标「需重新登录」。
+    # 缓存命中在上面已返回，这里只串行化网络/子进程部分。
+    with mod_state._QUOTA_REFRESH_LOCK:
+        data = fetch_quota(store, acct, persist=True)
     data["_ts"] = mod_util.now()
     with mod_state._quota_lock:
         mod_state._quota_cache[aid] = data

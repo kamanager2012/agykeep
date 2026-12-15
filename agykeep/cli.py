@@ -177,8 +177,6 @@ def cmd_list(args) -> int:
         mod_accounts.save_store(store)
     quotas = {} if args.no_quota else mod_quota.quota_all(store)
     if args.json:
-        if store["accounts"] and not args.no_quota:
-            mod_quota.quota_all(store)      # 同上：CLI 同步填缓存
         print(json.dumps(mod_conversations.state_payload(store, allow_background=False),
                          ensure_ascii=False, indent=2))
         return 0

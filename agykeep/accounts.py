@@ -431,9 +431,11 @@ def upsert_live(store: dict, cred: dict, touch_active: bool = True) -> str:
     sub, email = claims.get("sub"), (claims.get("email") or "").lower()
     _sanitize_account_ids(store)
     aid, acct = find_account(store, cred)
-    if (acct is not None and _same_live_state(acct, cred)
-            and (not touch_active or store.get("active") == aid)
-            and not acct.get("requires_reauth")):
+    # live 文件与库里是同一份凭据：直接返回，不写盘、也不改动任何标记。
+    # 尤其不能在这里清除 requires_reauth —— /api/state 每几秒轮询一次，
+    # 会把刚标记的「需重新登录」用旧 token 又抹掉。
+    same_live = acct is not None and _same_live_state(acct, cred)
+    if same_live and (not touch_active or store.get("active") == aid):
         return aid
     created = acct is None
     if acct is None:
@@ -453,7 +455,11 @@ def upsert_live(store: dict, cred: dict, touch_active: bool = True) -> str:
     merge_credential(acct, cred)
     acct.setdefault("created_at", int(mod_util.now()))
     acct["last_synced_at"] = int(mod_util.now())
-    acct["requires_reauth"] = False
+    if not same_live:
+        # 只有 live 凭据真的换新（用户重新登录，或 agy 刷新出新 token）才解除失效标记；
+        # 相同凭据的轮询不能改写它。
+        acct["requires_reauth"] = False
+        acct.pop("reauth_reason", None)
     if created and not acct.get("sub"):
         enrich_identity(acct)
     if touch_active:
@@ -520,7 +526,11 @@ _AID_BAD_RE = re.compile(r"[\x00-\x1f\x7f'\"\\<>`\u2028\u2029]")
 
 
 def _valid_account_id(aid: str) -> bool:
-    return bool(aid) and len(aid) <= 320 and not _AID_BAD_RE.search(aid)
+    # "." / ".." 不是路径穿越字符，却是 profile 目录名里的危险值：
+    # profiles._profile_path 只做正则替换，会原样保留这两个名字并逃出 PROFILE_DIR。
+    if not aid or len(aid) > 320 or aid in (".", ".."):
+        return False
+    return not _AID_BAD_RE.search(aid)
 
 
 def _fallback_account_id(aid, acct=None) -> str:

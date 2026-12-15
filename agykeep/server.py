@@ -618,6 +618,8 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     quotas = mod_quota.quota_all(store, force=True)
                 mod_quota_stats.record_quota_history(store, quotas, min_interval=0)
+                failed = [[aid, str(q.get("error"))[:300]] for aid, q in quotas.items()
+                          if isinstance(q, dict) and q.get("error")]
                 low = []
                 try:
                     for aid, q in quotas.items():
@@ -635,7 +637,11 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                                           tag="low:" + mail)
                 except Exception:
                     pass
-                self._json({"ok": True, "count": len(quotas), "low": [x[0] for x in low]})
+                # 失败账号必须如实返回：以前这里恒为 ok=True，前端只会提示「已刷新 N 个」，
+                # 拉取失败的账号被当成成功，用户看不到原因。
+                self._json({"ok": not failed, "count": len(quotas),
+                            "ok_count": len(quotas) - len(failed),
+                            "failed": failed, "low": [x[0] for x in low]})
             elif path == "/api/settings":
                 payload = self._body()
                 updates = {}

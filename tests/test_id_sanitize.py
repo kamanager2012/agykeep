@@ -92,5 +92,44 @@ class StoreIdSanitizeTest(unittest.TestCase):
         self.assertEqual(store["accounts"][aid]["email"], "x@example.com")
 
 
+class DotIdRejectedTest(unittest.TestCase):
+    """`.` / `..` 是合法的 JSON 字符串，却会让 profile 目录逃出 PROFILE_DIR。"""
+
+    def test_dot_ids_are_invalid(self):
+        for bad in (".", "..", "", "a" * 321):
+            self.assertFalse(agy._valid_account_id(bad), repr(bad))
+        self.assertTrue(agy._valid_account_id("a1"))
+        self.assertTrue(agy._valid_account_id("acct:deadbeef"))
+
+    def test_upsert_live_with_dot_sub_uses_safe_id(self):
+        cred = {
+            "id_token": token_with({"sub": "..", "email": "dot@example.com"}),
+            "token": {"access_token": "ya29.x", "refresh_token": "1//x"},
+        }
+        store = agy.empty_store()
+        aid = agy.upsert_live(store, cred)
+        self.assertNotIn(aid, (".", ".."))
+        self.assertTrue(agy._valid_account_id(aid))
+        self.assertIn(aid, store["accounts"])
+
+    def test_existing_dot_id_is_migrated(self):
+        store = agy.empty_store()
+        store["accounts"][".."] = {"id": "..", "email": "x@example.com"}
+        store["active"] = ".."
+        agy._sanitize_account_ids(store)
+        self.assertNotIn("..", store["accounts"])
+        self.assertNotIn(store["active"], (".", ".."))
+        self.assertTrue(all(agy._valid_account_id(k) for k in store["accounts"]))
+
+    def test_profile_path_cannot_escape(self):
+        with tempfile.TemporaryDirectory(prefix="agykeep-profile-") as td:
+            profile_dir = Path(td) / "profiles"
+            with mock.patch("agykeep.state.PROFILE_DIR", profile_dir):
+                for bad in (".", "..", "../../etc", "", "a/../../b"):
+                    prof = agy._profile_path(bad)
+                    self.assertEqual(prof.parent.resolve(), profile_dir.resolve(), repr(bad))
+                    self.assertNotIn(prof.name, ("", ".", ".."), repr(bad))
+
+
 if __name__ == "__main__":
     unittest.main()

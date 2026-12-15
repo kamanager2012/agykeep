@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """额度刷新健壮性：串行刷新、瞬时失败自愈、登录提示快速失败。"""
 import os
+import shutil
 import sys
+import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -136,6 +139,59 @@ class ReauthRetryTest(unittest.TestCase):
         with self.assertRaises(agy.ReauthNeeded):
             agy._run_usage({"token": {}})
         self.assertEqual(calls["n"], agy._USAGE_REAUTH_RETRIES + 1)
+
+
+class QuotaFetchLockTest(unittest.TestCase):
+    """quota_for 的真实拉取在进程内互斥：并发请求不能同时启动多个官方 agy。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agykeep-qlock-")
+        self._saved = {name: getattr(agy, name) for name in
+                       ("_QUOTA_CACHE_FILE", "_quota_cache", "_QUOTA_CACHE_LOADED",
+                        "_QUOTA_SAVE_TS")}
+        self._orig_fetch = agy.fetch_quota
+        agy._QUOTA_CACHE_FILE = Path(self.tmp) / "quota_cache.json"
+        agy._quota_cache = {}
+        agy._QUOTA_CACHE_LOADED = True
+        agy._QUOTA_SAVE_TS = 0.0
+
+    def tearDown(self):
+        agy.fetch_quota = self._orig_fetch
+        for name, value in self._saved.items():
+            setattr(agy, name, value)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_parallel_quota_for_calls_do_not_overlap_fetches(self):
+        inflight = {"now": 0, "peak": 0}
+        guard = threading.Lock()
+
+        def fake(store, acct, persist=False):
+            with guard:
+                inflight["now"] += 1
+                inflight["peak"] = max(inflight["peak"], inflight["now"])
+            time.sleep(0.05)
+            with guard:
+                inflight["now"] -= 1
+            return {"groups": [], "models": [], "raw": {}}
+
+        agy.fetch_quota = fake
+        store = make_store(2)
+        errors = []
+
+        def worker(i):
+            try:
+                agy.quota_for(store, store["accounts"][f"a{i}"], force=True)
+            except Exception as exc:  # noqa: BLE001 - 测试里要把线程异常带回主线程
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(inflight["peak"], 1)
+        self.assertEqual(inflight["now"], 0)
 
 
 if __name__ == "__main__":

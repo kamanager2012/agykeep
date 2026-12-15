@@ -23,6 +23,9 @@ from . import util as mod_util
 
 def _profile_path(account_id: str) -> Path:
     aid = re.sub(r"[^A-Za-z0-9._-]", "_", str(account_id))[:64]
+    if aid in ("", ".", ".."):
+        # 兜底：即使绕过 id 校验的旧数据进来，也不能把 profile 目录指到 PROFILE_DIR 之外。
+        aid = "_" + mod_util.short_id(str(account_id))
     return mod_state.PROFILE_DIR / aid
 
 

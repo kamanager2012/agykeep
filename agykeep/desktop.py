@@ -7,7 +7,6 @@ import plistlib
 import shlex
 import shutil
 import subprocess
-import tempfile
 import time
 import webbrowser
 
@@ -86,17 +85,39 @@ def ensure_ui(port: int = 3799, host: str = "127.0.0.1", wait: float = 15.0) -> 
         time.sleep(0.25)
     if started:
         return False
-    logf = open(os.path.join(tempfile.gettempdir(), "agykeep-ui.log"), "ab")
-    subprocess.Popen(mod_util.self_command() + ["serve",
-                      "--port", str(port), "--host", host],
-                     stdout=logf, stderr=logf, start_new_session=True,
-                     env=mod_util.self_env())
+    # 日志放私有配置目录（0600），不再写共享的 /tmp/agykeep-ui.log：
+    # 临时目录可被本机其他用户预置同名文件/符号链接。
+    log_fd = _open_ui_log()
+    try:
+        subprocess.Popen(mod_util.self_command() + ["serve",
+                          "--port", str(port), "--host", host],
+                         stdout=log_fd, stderr=log_fd, start_new_session=True,
+                         env=mod_util.self_env())
+    finally:
+        if log_fd is not None:
+            os.close(log_fd)
     deadline = time.time() + wait
     while time.time() < deadline:
         if mod_cli.ui_alive(host, port):
             return True
         time.sleep(0.25)
     return False
+
+
+def _open_ui_log() -> int:
+    """以 0600 打开私有 UI 日志；符号链接不跟随，打不开就退回 /dev/null。"""
+    path = mod_state.CONFIG_DIR / "ui.log"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        return os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError):
+        pass
+    return fd
 
 
 

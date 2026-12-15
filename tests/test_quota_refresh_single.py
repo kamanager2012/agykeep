@@ -97,6 +97,35 @@ class QuotaRefreshSingleTest(unittest.TestCase):
         status, _ = self.post("/api/quota/refresh?id=nope")
         self.assertEqual(status, 404)
 
+    def test_partial_failure_is_reported(self):
+        agy.quota_all = lambda store_, force=False: {
+            "a1": {"groups": []}, "a2": {"groups": [], "error": "boom"}}
+        status, data = self.post("/api/quota/refresh")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["ok_count"], 1)
+        self.assertEqual(data["failed"], [["a2", "boom"]])
+        self.assertEqual(data["low"], [])
+
+    def test_all_failed_cannot_report_success(self):
+        agy.quota_all = lambda store_, force=False: {
+            "a1": {"error": "x"}, "a2": {"error": "y"}}
+        status, data = self.post("/api/quota/refresh")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["ok_count"], 0)
+        self.assertEqual(data["failed"], [["a1", "x"], ["a2", "y"]])
+
+    def test_single_account_failure_is_reported(self):
+        agy.quota_for = lambda store_, acct_, force=False: {
+            "groups": [], "error": "single boom"}
+        status, data = self.post("/api/quota/refresh?id=a1")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["ok_count"], 0)
+        self.assertEqual(data["failed"], [["a1", "single boom"]])
+
 
 if __name__ == "__main__":
     unittest.main()
