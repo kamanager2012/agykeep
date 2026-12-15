@@ -5,6 +5,23 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.5.3（额度刷新加固、错误透传与主题修复）
+
+> **版本说明**：这是 patch 修复版本，不更改账号库、导入格式或 CLI 用法，升级不需要迁移。
+> 修复重点是多账号额度刷新在并发/超时下的误报，以及 Web UI 对失败原因和动态文案的展示。
+
+- **额度刷新**：串行执行官方 `agy -p /usage`，单次超时提高到 90s；超时或看到登录提示时清理整个 agy 进程组；
+  登录提示先重试一次，成功拉取后清除 `requires_reauth`，同一凭据的 live 轮询不再误清该标记。
+- **整批刷新总时限**：`/api/quota/refresh` 整批共享 180s 预算，包含锁等待、单次调用与重试退避；
+  预算耗尽后不再启动新拉取，剩余账号返回并缓存明确的超时错误。单账号刷新仍按 90s 单次超时。
+- **刷新结果如实返回**：`/api/quota/refresh` 返回真实的 `ok`、`count`、`ok_count`、`failed` 与 `low`；
+  Web UI 的批量/单账号刷新会显示失败原因，不再把失败账号当作成功。
+- **Web UI**：补齐 30+ 条动态中英文文案（含切换提示、刷新错误），修复浅色主题下输入框与提示条的可读性。
+- **加固**：拒绝 `.`/`..` 账号 ID，限制 profile 路径回退；UI 回退日志写入私有配置目录并使用 `O_NOFOLLOW`；
+  去掉 `ls --no-quota --json` 的重复额度查询。
+- **验证范围**：`./check.sh` 全量门禁（360 项测试，含额度刷新并发/总时限、reauth 轮询、ID 清理、日志隐私与前端文案测试）；
+  发布时在本机执行 `./install.sh --upgrade` 并检查 `/healthz` 版本与服务状态。
+
 ### 1.5.2（合规改造：登录/额度委托官方 agy，移除自动切号）
 
 > **版本说明**：这是合规与安全边界修复版本，按 patch 发布。账号库、手动切号、备份/导入和既有 CLI 用法保持兼容；
