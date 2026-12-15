@@ -100,7 +100,7 @@ async function refreshQuota(btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await postJSON('/api/quota/refresh', {});
-    toast('已刷新 ' + r.count + ' 个账号额度');
+    toastQuotaRefresh(r, r && r.count);
     await refreshState();
   } catch (e) { toast('刷新失败：' + e.message, true); }
   if (btn) btn.disabled = false;
@@ -114,7 +114,9 @@ async function checkSwitchHealth(email, startedAt) {
     const c = h.switch_check || {};
     if (!c.ts || c.ts < (startedAt - 2)) continue;
     if (email && c.email && c.email !== email) continue;
-    if (c.ok === false) toast('切换后自检失败：agy 没跑通（' + (c.detail || '未知原因') + '）', true);
+    if (c.ok === false) toast(L('切换后自检失败：agy 没跑通（' + (c.detail || '未知原因') + '）',
+      'Post-switch check failed: agy did not run successfully (' +
+      (c.detail || 'unknown reason') + ')'), true);
     return;
   }
 }
@@ -125,19 +127,52 @@ async function switchTo(id, btn, resume, restart) {
   try {
     const r = await postJSON('/api/switch', { id: id, resume: !!resume, restart: !!restart });
     const rr = r.restarted || {};
-    let msg = '已切换到 ' + (r.email || id);
-    if (rr.respawned && rr.respawned.length) msg += '（已原地重启 ' + rr.respawned.length + ' 个会话并续接）';
-    else if (r.running) msg += '（' + r.running + ' 个旧会话会写回旧凭据、可能撤销这次切换）';
-    if (r.resume && r.resume.ok) msg += '，已在新终端续接' + (r.resume.title ? '「' + r.resume.title + '」' : '最近对话');
-    else if (resume && r.resume && !r.resume.ok) msg += '；自动续接失败：' + (r.resume.error || '未知原因') + '，可手动运行 ' + (r.resume.fallback || 'agy -c');
-    toast(msg);
-    if (r.warning) toast(r.warning, true);
+    // 分段拼接的中文串会被 trText 逐词替换，留下半中半英；这里一次拼好两种语言。
+    const shown = r.email || id;
+    let zh = '已切换到 ' + shown;
+    let en = 'Switched to ' + shown;
+    if (rr.respawned && rr.respawned.length) {
+      zh += '（已原地重启 ' + rr.respawned.length + ' 个会话并续接）';
+      en += ' (restarted ' + rr.respawned.length + ' session(s) in place and resumed)';
+    } else if (r.running) {
+      zh += '（' + r.running + ' 个旧会话会写回旧凭据、可能撤销这次切换）';
+      en += ' (' + r.running + ' old session(s) will write back the old credential and may undo this switch)';
+    }
+    if (r.resume && r.resume.ok) {
+      zh += '，已在新终端续接' + (r.resume.title ? '「' + r.resume.title + '」' : '最近对话');
+      en += r.resume.title ? ', resumed "' + r.resume.title + '" in a new terminal'
+        : ', resumed the most recent conversation in a new terminal';
+    } else if (resume && r.resume && !r.resume.ok) {
+      zh += '；自动续接失败：' + (r.resume.error || '未知原因') + '，可手动运行 ' + (r.resume.fallback || 'agy -c');
+      en += '; auto-resume failed: ' + (r.resume.error || 'unknown reason') + '; run manually: ' + (r.resume.fallback || 'agy -c');
+    }
+    toast(L(zh, en));
+    if (r.warning) toast(localizeSwitchWarning(r.warning), true);
     await refreshState();
     checkSwitchHealth(r.email, startedAt);
   } catch (e) {
     toast('切换失败：' + e.message, true);
     if (btn) btn.disabled = false;
   }
+}
+
+// 服务端警告是带动态数字/原因的整句中文，逐词替换只会得到半中半英。
+// 已知模板在这里整句英译；未知文本仍交给 MutationObserver 的 trText 兜底。
+const SWITCH_WARNING_EN = [
+  [/还有 (\d+) 个 agy 会话在用旧账号，点右上「重启 agy 会话」后新账号才生效/g,
+    '$1 agy session(s) are still using the old account; restart agy sessions (top right) for the new account to take effect'],
+  [/该账号上次检查显示不可用（([^）]*)），仍按你的要求切换；若 agy 报错可切回其他账号/g,
+    'This account was last checked as unavailable ($1); switching anyway as requested. If agy reports an error, switch back to another account'],
+  [/系统钥匙串里的凭据与目标账号不一致（文件已核对通过），agy 读文件不受影响/g,
+    'The system keychain credential does not match the target account (the file check passed); agy reads the file, so this does not affect it'],
+];
+function localizeSwitchWarning(text) {
+  let s = String(text || '');
+  if (UI_LANG === 'en') {
+    for (const pair of SWITCH_WARNING_EN) s = s.replace(pair[0], pair[1]);
+    s = s.replace(/；/g, '; ');
+  }
+  return s;
 }
 let RP_STATE = null;
 
@@ -433,9 +468,17 @@ async function importApply(kind, btn) {
     const list = r.added || [];
     const skip = r.skipped || [];
     closeModal();
-    toast(list.length
-      ? '已导入：' + list.join('、') + (skip.length ? '（跳过已存在 ' + skip.length + ' 个）' : '')
-      : (skip.length ? '没有新增：' + skip.length + ' 个账号已在本机账号库' : '没有新增账号'));
+    let msg;
+    if (list.length) {
+      msg = L('已导入：', 'Imported: ') + list.join(UI_LANG === 'en' ? ', ' : '、') +
+        (skip.length ? L('（跳过已存在 ' + skip.length + ' 个）', ' (already existed: ' + skip.length + ')') : '');
+    } else if (skip.length) {
+      msg = L('没有新增：' + skip.length + ' 个账号已在本机账号库',
+        'Nothing new: ' + skip.length + ' accounts are already in the local library');
+    } else {
+      msg = L('没有新增账号', 'No new accounts');
+    }
+    toast(msg);
     await refreshState();
   } catch (e) {
     toast('导入失败：' + e.message, true);
@@ -493,4 +536,3 @@ async function completeAddFlow(flow) {
   }
   // startAddFlow 已经启动 pollAdd；这里不再重复开一个轮询。
 }
-

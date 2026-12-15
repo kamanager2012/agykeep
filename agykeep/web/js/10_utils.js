@@ -230,7 +230,62 @@ const EN_TEXT = {
   '系统通知（Windows Toast / macOS 通知中心 / Linux notify-send）':
     'Desktop notifications (Windows Toast / macOS Notification Center / Linux notify-send)',
   '与 Antigravity-Manager 行为一致（macOS Keychain / Linux 钥匙串；WSL 下 agy 读文件）':
-    'Matches Antigravity-Manager (macOS Keychain / Linux keyring; agy reads files under WSL)'
+    'Matches Antigravity-Manager (macOS Keychain / Linux keyring; agy reads files under WSL)',
+  // 「前缀 + 动态内容」拼出来的消息（toast / 状态栏）必须整条成词：只按短词条
+  // 碎片替换会拼出 “SwitchFailed”“已Switch到” 这类中英混排。EN_KEYS 按长度倒序
+  // 匹配，这些更长的键会优先于「切换」「失败」「刷新」等短词条。
+  '保存失败：': 'Save failed: ', '切换失败：': 'Switch failed: ',
+  '刷新失败：': 'Refresh failed: ', '操作失败：': 'Action failed: ',
+  '导出失败：': 'Export failed: ', '复制失败：': 'Copy failed: ',
+  '复制失败，请手动复制：': 'Copy failed, please copy manually: ',
+  '读取失败：': 'Failed to load: ', '排序失败：': 'Sort failed: ',
+  '清空失败：': 'Clear failed: ', '实例操作失败：': 'Instance action failed: ',
+  '读取对话失败：': 'Failed to read the conversation: ',
+  '重启守护进程失败：': 'Failed to restart the daemon: ',
+  '开终端失败：': 'Failed to open a terminal: ', '切换后自检失败：': 'Post-switch check failed: ',
+  '启动登录失败：': 'Failed to start login: ', '提交授权失败：': 'Failed to submit authorization: ',
+  '登录失败：': 'Login failed: ', '轮询失败：': 'Polling failed: ',
+  '检查失败：': 'Check failed: ', '导入失败：': 'Import failed: ',
+  '官方 agy 登录未完成：': 'Official agy login is incomplete: ',
+  '已切换到 ': 'Switched to ', '已刷新 ': 'Refreshed ', '已导出 ': 'Exported ',
+  '已导入：': 'Imported: ', '已复制：': 'Copied: ', '已清空 ': 'Cleared ',
+  '已开新终端会话': 'Opened a new terminal session',
+  '已在新窗口打开 agy ': 'Opened agy in a new window ',
+  '备注已保存：': 'Note saved: ', '智能选号：': 'Smart pick: ',
+  '导入完成：新增 ': 'Import complete: added ', '，更新 ': ', updated ',
+  '，跳过 ': ', skipped ', '，缺凭据 ': ', missing credentials ',
+  '，已在新终端续接': ', resumed in a new terminal',
+  '，已复制命令': ', command copied',
+  '；自动续接失败：': '; auto-resume failed: ', '，可手动运行 ': '; run manually: ',
+  '（含凭据）': ' (with credentials)', '（不含凭据）': ' (without credentials)',
+  '（空）': ' (empty)', '（超时）': ' (timeout)', '未知原因': 'unknown reason',
+  '（综合余量 ': ' (overall quota ', '（跳过已存在 ': ' (already existed: ',
+  '个账号：新增 ': ' accounts: added ',
+  '已保存设置': 'Settings saved', '实例操作完成': 'Instance action complete',
+  // 服务端 API 错误（`_json({"error": ...})`）在英文界面下也要可读。
+  'Content-Type 必须是 application/json': 'Content-Type must be application/json',
+  'conversation 需要完整 UUID': 'conversation must be a full UUID',
+  'group 必须是字符串或 null': 'group must be a string or null',
+  'ids 必须是 1–200 个账号 ID': 'ids must be 1–200 account IDs',
+  'order 必须是非空账号 ID 数组': 'order must be a non-empty array of account IDs',
+  'tags 必须是字符串数组': 'tags must be an array of strings',
+  '内部错误（详情见服务日志）': 'Internal error (see the service log for details)',
+  '参数错误': 'Invalid parameters',
+  '启动官方 agy 登录失败：': 'Failed to start the official agy login: ',
+  '未授权：令牌已失效（服务重启过），刷新页面即可':
+    'Unauthorized: the token expired (the service restarted); refresh the page',
+  '未授权：缺少访问令牌（请在 UI 页面内操作）':
+    'Unauthorized: missing access token (use the UI page)',
+  '本地没有可续接的对话': 'There is no local conversation to resume',
+  '登录流程不存在或已结束': 'The login flow does not exist or has already ended',
+  '登录流程不存在或已超时，请重新点「登录新账号」再试':
+    'The login flow does not exist or has timed out; click "Add account" again',
+  '禁止访问：Host 不受信任': 'Access denied: untrusted Host',
+  '禁止跨站访问': 'Cross-site access denied',
+  '缺少 id': 'Missing id', '缺少账号': 'Missing account',
+  '请粘贴授权码或登录后落地页的完整地址':
+    'Paste the authorization code or the full callback URL',
+  '账号不存在': 'Account not found', '账号不存在: ': 'Account not found: '
 };
 const EN_KEYS = Object.keys(EN_TEXT).sort((a, b) => b.length - a.length);
 const ORIGINAL_TEXT = new WeakMap();
@@ -382,6 +437,22 @@ function toast(msg, isErr) {
   el.className = 'toast show' + (isErr ? ' err' : '');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.className = 'toast'; }, 3400);
+}
+// 批量刷新额度的统一反馈：全部成功报数量，有失败就把失败数和第一条原因亮出来，
+// 不能在失败时也提示「已刷新 N 个账号」。
+function toastQuotaRefresh(r, fallbackCount) {
+  const failed = (r && r.failed) || [];
+  const count = (r && typeof r.count === 'number') ? r.count : (fallbackCount || 0);
+  const okCount = (r && typeof r.ok_count === 'number') ? r.ok_count : count - failed.length;
+  if (failed.length) {
+    try { console.error('quota refresh failed:', failed); } catch (e) {}
+    toast(L('已刷新 ' + okCount + ' 个账号，' + failed.length + ' 个失败：' + failed[0][1],
+      'Refreshed ' + okCount + ' account' + (okCount === 1 ? '' : 's') +
+      ', ' + failed.length + ' failed: ' + failed[0][1]), true);
+  } else {
+    toast(L('已刷新 ' + okCount + ' 个账号额度',
+      'Refreshed quotas for ' + okCount + ' account' + (okCount === 1 ? '' : 's')));
+  }
 }
 function resetText(iso) {
   if (!iso) return '';
@@ -654,7 +725,10 @@ async function exportDownload(include) {
     a.download = 'agykeep-accounts-' + new Date().toISOString().slice(0, 10) + '.json';
     a.click();
     URL.revokeObjectURL(a.href);
-    toast('已导出 ' + (r.accounts || []).length + ' 个账号' + (include ? '（含凭据）' : '（不含凭据）'));
+    const n = (r.accounts || []).length;
+    toast(L('已导出 ' + n + ' 个账号' + (include ? '（含凭据）' : '（不含凭据）'),
+      'Exported ' + n + ' account' + (n === 1 ? '' : 's') +
+      (include ? ' (with credentials)' : ' (without credentials)')));
   } catch (e) { toast('导出失败：' + e.message, true); }
 }
 function exportAccounts() {
@@ -763,4 +837,3 @@ try {
   }
 } catch (e) {}
 function setView(v) { accountView = v; try { localStorage.setItem('agy_accounts_view', v); } catch (e) {} renderAccounts(); }
-

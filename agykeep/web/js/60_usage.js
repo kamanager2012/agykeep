@@ -108,7 +108,8 @@ function burnSoon(a) {
 function useBestAccount(btn) {
   const rec = STATE.data && STATE.data.recommend && STATE.data.recommend.overall;
   if (!rec) { toast('没有可用账号'); return; }
-  toast('智能选号：' + rec.email + '（综合余量 ' + rec.score + '%）');
+  toast(L('智能选号：' + rec.email + '（综合余量 ' + rec.score + '%）',
+    'Smart pick: ' + rec.email + ' (overall quota ' + rec.score + '%)'));
   switchTo(rec.id, btn);
 }
 function setUsageRange(key) {
@@ -464,4 +465,3 @@ function renderUsage() {
       + '每个账号的额度在 <a href="#/accounts" style="color:var(--cyan)">账号</a>。</div></div>'
     ) : '');
 }
-

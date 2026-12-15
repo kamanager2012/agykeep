@@ -278,8 +278,12 @@ function acctChips(a) {
 async function refreshOne(id, btn) {
   if (btn) btn.disabled = true;
   try {
-    await postJSON('/api/quota/refresh?id=' + encodeURIComponent(id), {});
-    toast('已刷新该账号额度');
+    const r = await postJSON('/api/quota/refresh?id=' + encodeURIComponent(id), {});
+    if (r.failed && r.failed.length) {
+      toast(L('刷新失败：' + r.failed[0][1], 'Refresh failed: ' + r.failed[0][1]), true);
+    } else {
+      toast(L('已刷新该账号额度', 'Quota refreshed for this account'));
+    }
     await refreshState();
   } catch (e) { toast('刷新失败：' + e.message, true); }
   if (btn) btn.disabled = false;
@@ -961,7 +965,8 @@ async function openTerminal(conv, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await postJSON('/api/terminal/open', conv ? { conversation: conv } : {});
-    if (r.ok) toast('已开新终端会话' + (r.command ? '：' + r.command : ''));
+    if (r.ok) toast(L('已开新终端会话', 'Opened a new terminal session') +
+      (r.command ? (UI_LANG === 'en' ? ': ' : '：') + r.command : ''));
     else { if (r.fallback) copyCmd(r.fallback); toast('开终端失败：' + (r.error || '未知'), true); }
   } catch (e) {
     copyCmd('agy -c');
@@ -1000,7 +1005,7 @@ async function saveLabel(id) {
   if (!el) return;
   try {
     const r = await postJSON('/api/account/update', { id: id, label: el.value });
-    toast('备注已保存：' + (r.label || '（空）'));
+    toast(L('备注已保存：', 'Note saved: ') + (r.label || L('（空）', '(empty)')));
     await refreshState();
   } catch (e) { toast('保存失败：' + e.message, true); }
 }
@@ -1023,7 +1028,7 @@ async function savePriority(id) {
   }
   try {
     const r = await postJSON('/api/account/update', body);
-    toast('优先级已保存（默认 ' + r.priority + '）');
+    toast(L('优先级已保存（默认 ' + r.priority + '）', 'Priority saved (default ' + r.priority + ')'));
     await refreshState();
   } catch (e) { toast('保存失败：' + e.message, true); }
 }
@@ -1066,7 +1071,7 @@ async function refreshSelectedQuotas(btn) {
   if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
   try {
     const r = await postJSON('/api/quota/refresh', { ids });
-    toast('已刷新 ' + (r.count || ids.length) + ' 个账号');
+    toastQuotaRefresh(r, ids.length);
     await refreshState();
   } catch (e) { toast('刷新失败：' + e.message, true); }
   if (btn) { btn.disabled = false; btn.textContent = old; }
@@ -1163,7 +1168,8 @@ async function batchExportAccts() {
   a.download = 'agykeep-selected-' + new Date().toISOString().slice(0, 10) + '.json';
   a.click();
   URL.revokeObjectURL(a.href);
-  toast('已导出 ' + picked.length + ' 个账号');
+  toast(L('已导出 ' + picked.length + ' 个账号',
+    'Exported ' + picked.length + ' account' + (picked.length === 1 ? '' : 's')));
 }
 function removeAccount(btn) {
   const id = btn.dataset.id, email = btn.dataset.email;
@@ -1182,4 +1188,3 @@ function removeAccount(btn) {
     },
   });
 }
-
