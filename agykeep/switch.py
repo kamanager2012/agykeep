@@ -43,12 +43,12 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
         mod_quota.ensure_fresh(store, target)
     cred = target["credential"]
     prev_id = str(store.get("active") or "")      # 供 reconcile 判断「是不是被旧会话写回」
-    mod_accounts.write_live_credential(cred)
+    written = mod_accounts.write_live_credential(cred)
     store["active"] = target["id"]
     target["last_switched_at"] = int(mod_util.now())
     mod_accounts.save_store(store)
 
-    written_files = [str(mod_state.LIVE_TOKEN)]
+    written_files = [str(p) for p in written] if written else [str(mod_state.LIVE_TOKEN)]
     notes: list[str] = []
     if keyring:
         notes.append("钥匙串 " + mod_credentials.keyring_write(cred))
@@ -99,7 +99,7 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
         exp = mod_accounts.account_expiry(target)
         print(mod_core.green(mod_core.cli_tr("✓ 已切换")) + f" → {mod_core.bold(mod_accounts.account_label(target))}"
               + mod_core.dim(mod_core.cli_tr(f"   (access token {mod_util.human_left(exp)}后过期)")))
-        print(mod_core.dim(mod_core.cli_tr(f"  写入: {mod_state.LIVE_TOKEN}")))
+        print(mod_core.dim(mod_core.cli_tr(f"  写入: {written_files[0]}")))
         for extra in written_files[1:]:
             print(mod_core.dim(f"        {extra}"))
         if notes:

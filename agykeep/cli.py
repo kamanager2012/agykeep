@@ -1,6 +1,7 @@
 """CLI 子命令实现。"""
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import secrets
@@ -398,9 +399,12 @@ def cmd_verify(args) -> int:
         "warn")
 
     live = mod_accounts.read_live_credential()
+    live_path = mod_accounts.active_live_token_path()
     claims = mod_accounts.account_claims(live) if live else {}
     live_email = claims.get("email") or ""
-    add("agy 实时凭据", bool(live), str(mod_state.LIVE_TOKEN) if live else "读不到 " + str(mod_state.LIVE_TOKEN))
+    live_suffix = " (unified)" if (live and mod_accounts.is_unified_credential(live)) else ""
+    add("agy 实时凭据", bool(live),
+        (str(live_path) + live_suffix) if live else "读不到 " + str(live_path))
     add("实时账号", bool(live_email), live_email or "凭据里没有邮箱")
     exp = mod_util.parse_ts(((live or {}).get("token") or {}).get("expiry")) if live else None
     if exp:
@@ -419,7 +423,7 @@ def cmd_verify(args) -> int:
         "warn" if mismatch else "error")
 
     add("agy 可执行文件", bool(shutil.which("agy") or Path(mod_conversations.agy_binary()).exists()), mod_conversations.agy_binary())
-    parent = mod_state.LIVE_TOKEN.parent
+    parent = live_path.parent
     add("凭据目录可写", os.access(str(parent), os.W_OK), str(parent))
     add("工具版本", True, "agykeep v%s · agy %s" % (mod_state.VERSION, mod_quota.agy_version()))
 
@@ -532,16 +536,19 @@ def read_credential_file(path: Path) -> dict:
 
 def cmd_import(args) -> int:
     source = mod_state.LIVE_TOKEN
+    source_display = mod_accounts.active_live_token_path()
     if getattr(args, "ide", False):
         source = mod_state.IDE_TOKEN
+        source_display = source
     elif getattr(args, "path", None):
         source = Path(args.path).expanduser()
+        source_display = source
     with mod_util.file_lock():
         store = mod_accounts.get_store()
         if source == mod_state.LIVE_TOKEN:
             aid = mod_credentials.capture_live(store, silent=False)
             if not aid:
-                raise SystemExit("读不到 agy 当前登录凭据: " + str(mod_state.LIVE_TOKEN))
+                raise SystemExit("读不到 agy 当前登录凭据: " + str(source_display))
         else:
             cred = read_credential_file(source)
             # 别的产品（IDE / 旧版）留下的凭据可能已过期，能续期就先续期
@@ -562,7 +569,7 @@ def cmd_import(args) -> int:
         mod_accounts.save_store(store)
         acct = store["accounts"][aid]
     print(mod_core.green("✓ 已收录 ") + mod_core.bold(mod_accounts.account_label(acct)) + mod_core.dim(f"  (共 {len(store['accounts'])} 个账号)"))
-    print(mod_core.dim(f"  来源: {source}"))
+    print(mod_core.dim(f"  来源: {source_display}"))
     return 0
 
 
@@ -837,36 +844,83 @@ def cmd_import_am(args) -> int:
 
 
 
-def import_ccswitch_store(store: dict, source: Path) -> list[str]:
-    """把 cc-switch 账号库里的 agy 凭据批量搬进当前账号库，返回导入的邮箱列表。"""
+def _ccswitch_prepare_cred(entry: dict) -> tuple[dict, str] | None:
+    cred = entry.get("credential") if isinstance(entry, dict) else None
+    if not isinstance(cred, dict) or not isinstance(cred.get("token"), dict):
+        return None
+    cred = json.loads(json.dumps(cred))  # deep copy
+    claims = mod_accounts.account_claims(cred)
+    entry_email = str(entry.get("email") or "").strip()
+    if not cred.get("id_token_email"):
+        fallback_email = claims.get("email") or entry_email
+        if fallback_email:
+            cred["id_token_email"] = fallback_email
+    entry_sub = entry.get("sub") if isinstance(entry.get("sub"), str) else ""
+    return cred, entry_sub.strip()
+
+
+def _ccswitch_local_is_fresher(store: dict, cred: dict, sub: str) -> tuple[str | None, dict | None, bool]:
+    existing_id, existing = mod_accounts.find_account(store, cred)
+    if existing is None and sub:
+        for aid, acct in store["accounts"].items():
+            if acct.get("sub") == sub:
+                existing_id, existing = aid, acct
+                break
+    if not existing:
+        return None, None, False
+    existing_exp = mod_accounts.account_expiry(existing)
+    new_exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
+    fresher = bool(existing_exp and (not new_exp or existing_exp > new_exp + 60))
+    return existing_id, existing, fresher
+
+
+def import_ccswitch_store(store: dict, source: Path, *, refresh: bool = False) -> list[str]:
+    """把 cc-switch 账号库里的 agy 凭据批量搬进当前账号库，返回导入的邮箱列表。
+
+    默认不做网络续期（refresh=False），避免在 Web UI 写锁内阻塞；
+    已存在且本地令牌更新的账号只合并身份字段，不覆盖较新的凭据。
+    """
     data = json.loads(source.read_text("utf-8"))
     entries = data.get("accounts") or {}
     added: list[str] = []
     for _key, entry in entries.items():
-        cred = entry.get("credential") if isinstance(entry, dict) else None
-        if not isinstance(cred, dict) or not isinstance(cred.get("token"), dict):
+        prepared = _ccswitch_prepare_cred(entry)
+        if prepared is None:
             continue
-        cred = json.loads(json.dumps(cred))
-        claims = mod_accounts.account_claims(cred)
-        if not cred.get("id_token_email") and claims.get("email"):
-            cred["id_token_email"] = claims["email"]
-        exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
-        if exp and exp < mod_util.now() + 60 and (cred.get("token") or {}).get("refresh_token"):
-            try:
-                cred = mod_quota.refresh_credential(cred)
-            except Exception:
-                pass
+        cred, entry_sub = prepared
+        existing_id, existing, local_fresher = _ccswitch_local_is_fresher(store, cred, entry_sub)
+        if local_fresher and existing is not None:
+            merge_identity_only(existing, cred)
+            if entry_sub:
+                existing.setdefault("sub", entry_sub)
+            added.append(mod_accounts.account_email(existing))
+            continue
+        if refresh:
+            exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
+            if exp and exp < mod_util.now() + 60 and (cred.get("token") or {}).get("refresh_token"):
+                try:
+                    cred = mod_quota.refresh_credential(cred)
+                except Exception:
+                    pass
         try:
             aid = mod_accounts.upsert_live(store, cred, touch_active=False)
+            acct = store["accounts"][aid]
+            if entry_sub:
+                acct.setdefault("sub", entry_sub)
+            mod_accounts.enrich_identity(acct)
         except Exception:
             continue
         added.append(mod_accounts.account_email(store["accounts"][aid]))
+    mod_accounts.dedupe_store(store)
     return added
 
 
 
 def cmd_import_ccswitch(args) -> int:
-    """把 cc-switch 里已经加好的 agy 账号整批导入（凭据原样搬，过期就先续期）。"""
+    """把 cc-switch 里已经加好的 agy 账号整批导入。
+
+    默认离线快速导入（不调用官方 agy -p /usage）；传 --refresh 时在锁外并发续期已过期凭据。
+    """
     source = Path(args.path).expanduser() if args.path else mod_state.CC_STORE
     if not source.exists():
         raise SystemExit(f"找不到 cc-switch 账号库: {source}")
@@ -877,48 +931,73 @@ def cmd_import_ccswitch(args) -> int:
     entries = data.get("accounts") or {}
     if not entries:
         raise SystemExit(f"{source} 里没有账号")
+    do_refresh = bool(getattr(args, "refresh", False))
     added = updated = failed = 0
     print()
     print(mod_core.bold("  从 cc-switch 导入 agy 账号") + mod_core.dim(f"   {source}  ({len(entries)} 个)"))
+
     with mod_util.file_lock():
-        store = mod_accounts.get_store()
-        for _key, entry in entries.items():
-            cred = entry.get("credential") if isinstance(entry, dict) else None
-            if not isinstance(cred, dict) or not isinstance(cred.get("token"), dict):
-                print("  " + mod_core.red("✗") + f" 跳过一条无法识别的记录 ({_key[:12]})")
-                failed += 1
-                continue
-            cred = json.loads(json.dumps(cred))  # deep copy
-            claims = mod_accounts.account_claims(cred)
-            email = claims.get("email") or entry.get("email") or "?"
-            if not cred.get("id_token_email") and claims.get("email"):
-                cred["id_token_email"] = claims["email"]
-            notes = []
+        snapshot = json.loads(json.dumps(mod_accounts.get_store()))
+
+    prepared_rows: list[tuple[str, dict, str, bool, list[str], bool]] = []
+    refresh_targets: list[int] = []
+    for key, entry in entries.items():
+        prepared = _ccswitch_prepare_cred(entry)
+        if prepared is None:
+            print("  " + mod_core.red("✗") + f" 跳过一条无法识别的记录 ({key[:12]})")
+            failed += 1
+            continue
+        cred, entry_sub = prepared
+        _existing_id, _existing, local_fresher = _ccswitch_local_is_fresher(snapshot, cred, entry_sub)
+        notes: list[str] = []
+        idx = len(prepared_rows)
+        prepared_rows.append((key, cred, entry_sub, local_fresher, notes, False))
+        if do_refresh and not local_fresher:
             exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
-            if exp and exp < mod_util.now() + 60:
+            if exp and exp < mod_util.now() + 60 and (cred.get("token") or {}).get("refresh_token"):
+                refresh_targets.append(idx)
+
+    # 锁外并发续期，避免持有账号库全局文件锁做慢 I/O
+    if refresh_targets:
+        def _refresh_one(idx: int):
+            _key, cred, _sub, _fresher, _notes, _reauth = prepared_rows[idx]
+            return idx, mod_quota.refresh_credential(cred)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(refresh_targets))) as pool:
+            futs = {pool.submit(_refresh_one, idx): idx for idx in refresh_targets}
+            for fut in concurrent.futures.as_completed(futs):
+                idx = futs[fut]
+                key, cred, entry_sub, local_fresher, notes, _reauth = prepared_rows[idx]
+                needs_reauth = False
                 try:
-                    cred = mod_quota.refresh_credential(cred)
-                    claims = mod_accounts.account_claims(cred)
-                    email = claims.get("email") or email
+                    _idx, refreshed = fut.result()
+                    cred = refreshed
                     notes.append("已续期")
                 except mod_oauth.ReauthNeeded as exc:
                     notes.append(f"需重新登录（{exc}）")
+                    needs_reauth = True
                 except Exception as exc:
                     notes.append(f"续期失败（{exc}）")
-            existing_id, existing = mod_accounts.find_account(store, cred)
-            existing_exp = mod_accounts.account_expiry(existing) if existing else None
-            new_exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
-            if existing and existing_exp and (not new_exp or existing_exp > new_exp + 60):
-                # 本地那份更新，保留；只补身份信息
+                prepared_rows[idx] = (key, cred, entry_sub, local_fresher, notes, needs_reauth)
+
+    with mod_util.file_lock():
+        store = mod_accounts.get_store()
+        for _key, cred, entry_sub, _snap_fresher, notes, needs_reauth in prepared_rows:
+            existing_id, existing, local_fresher = _ccswitch_local_is_fresher(store, cred, entry_sub)
+            if local_fresher and existing is not None:
                 merge_identity_only(existing, cred)
+                if entry_sub:
+                    existing.setdefault("sub", entry_sub)
                 aid, is_new = existing_id, False
                 notes.append("保留本地更新的令牌")
             else:
                 aid = mod_accounts.upsert_live(store, cred, touch_active=False)
-                mod_accounts.enrich_identity(store["accounts"][aid])
+                acct = store["accounts"][aid]
+                if entry_sub:
+                    acct.setdefault("sub", entry_sub)
+                mod_accounts.enrich_identity(acct)
                 is_new = existing is None
             acct = store["accounts"][aid]
-            needs_reauth = any(n.startswith("需重新登录") for n in notes)
             if needs_reauth:
                 acct["requires_reauth"] = True
                 acct["reauth_reason"] = "refresh_token 失效"
@@ -934,6 +1013,8 @@ def cmd_import_ccswitch(args) -> int:
     if merged:
         print(mod_core.dim(f"  合并了 {len(merged)} 条同一账号的重复记录"))
     print(mod_core.green(f"完成：新增 {added}，更新 {updated}，跳过 {failed}") + mod_core.dim(f"  账号库共 {len(store['accounts'])} 个"))
+    if not do_refresh:
+        print(mod_core.dim("  已跳过导入时续期；运行 `agykeep quota` 可一次完成额度查询与过期令牌续期。"))
     print(mod_core.dim("  用 `agykeep list` 看全部账号和额度，`agykeep serve --open` 打开界面。"))
     print()
     return 0 if failed == 0 else 1

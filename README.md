@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 327](https://img.shields.io/badge/tests-327%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 338](https://img.shields.io/badge/tests-338%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -48,7 +48,8 @@
 ## 它解决什么问题
 
 Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
-`~/.gemini/antigravity-cli/antigravity-oauth-token`。换号通常意味着退出、浏览器重新登录、
+`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`（配 0 字节 `antigravity-oauth-token-unified-session` 标记，
+`agy 1.6.1+`）或旧版 `antigravity-oauth-token`。换号通常意味着退出、浏览器重新登录、
 丢掉当前会话；而在多账号 / 额度耗尽场景下，这每天要发生很多次。
 
 `agykeep` 的取舍：
@@ -63,7 +64,8 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 ## 为什么风险低
 
 把它理解成一个**官方换号器**：agy 每次启动都会读取本机的
-`~/.gemini/antigravity-cli/antigravity-oauth-token`；本工具做的只是把这份凭据原子替换成另一个已登录账号，
+`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`（含 `-session` 标记）或旧版 `antigravity-oauth-token`；
+本工具做的只是把这份凭据原子替换成另一个已登录账号（并清理另一种格式的残留文件），
 下一个 agy 进程仍按正常启动流程读取它 —— 和你手动退出、在浏览器里重新登录**完全等价**。
 
 它明确不做这些事：不转发 / 不截获模型请求、不修改请求头或协议、不共享或中转账号、不上传数据。
@@ -285,7 +287,7 @@ CLI / Web UI 里手动点击或执行 `agykeep use`。这是产品边界，不�
 | `~/.config/agykeep/usage-cache.json` | token 账本磁盘缓存 |
 | `~/.config/agykeep/backups/` | 手动/升级备份（保留最近 10 份） |
 | `~/.config/agykeep/profiles/` | 并行实例配置目录 |
-| `~/.gemini/antigravity-cli/antigravity-oauth-token` | agy 当前登录凭据（本工具原子替换） |
+| `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (+ `-session`) / `antigravity-oauth-token` | agy 当前登录凭据（兼容 unified / legacy 双格式，本工具原子替换并清理冲突残留） |
 | `~/.gemini/antigravity-cli/log/cli-*.log` | 仪表盘/设置里的调用次数、账号归属与失败诊断 |
 | `~/.gemini/antigravity-cli/conversations/*.db` | 对话与 token 用量来源（只读） |
 | `~/.gemini/antigravity-cli/conversation_summaries.db` | 对话列表（只读） |

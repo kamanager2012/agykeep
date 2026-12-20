@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.5.3（适配 agy 1.6.1 unified 凭据双格式、`/usage` 快速失败与 `import-ccswitch` 优化）
+
+- **unified / legacy 凭据双格式适配**：支持 `agy 1.6.1` 使用的 `antigravity-oauth-token-unified`（配合 0 字节 `antigravity-oauth-token-unified-session` 标记）与旧版 `antigravity-oauth-token`。切换或写入任意一种格式时自动清理另一种格式的残留文件（避免 `-unified` + `-session` 抢先覆盖 legacy 凭据），并保持 `0600` 权限与切换前备份。单文件覆盖测试（如 `AGYKEEP_LIVE=.../live.json`）保持兼容。
+- **全链路统一读取**：`accounts`（读取/备份/写入/`_same_live_state`）、`quota`（隔离 `/usage` 目录写入与读回）、`oauth`（`agy acp --login` 结果读取）、`profiles`（并行实例准备与同步）、`switch`（写入文件列表与提示）、`cli` / `watch`（`doctor`、`import`）、`server` / `conversations` / 设置页均接入双格式解析并展示当前凭据文件名与 `unified` 状态。
+- **官方 `/usage` 快速失败与环境防护**：`_usage_env` 与 `verify_switch_async` 增加 `BROWSER=/bin/true`（以及 `stdin=DEVNULL`）。当 `agy 1.6.1` 在 `agy -p /usage` 中静默认证失败并卡入交互 OAuth 等待时，实时捕获 stderr 提示并立即结束进程组、抛出 `ReauthNeeded`，不再干等 40 秒超时。
+- **`import-ccswitch` 优化**：默认离线快速导入（不在 Web UI / 写锁内触发网络续期）；保留 `sub` 与 `email` 并跳过覆盖本地更新的令牌；新增 `--refresh` 选项，在全局文件锁外并发续期已过期凭据。
+- **agy 1.6.1 模型标签**：补全 `gemini-helium*`、`gemini-4-helium*`、`gemini-4-hydrogen-a`、`gemini-4-hydrogen-tiered*`、`gemini-4-argon-trial`、`gemini-pro-orchestrator`、`gemini-pro-orchestrator-neon` 友好名称，并在 `model_label()` 中支持剥离 `-tiered` 后缀；`agy_version()` 兜底版本更新为 `1.6.1`。
+- **测试**：新增 `tests/test_unified_auth.py`（11 项回归测试，覆盖双格式优先级、残留清理、切换、profile、登录读取、`/usage` 快速失败、`cc-switch` 导入与模型标签）。
+
 ### 1.5.2（合规改造：登录/额度委托官方 agy，移除自动切号）
 
 > **版本说明**：这是合规与安全边界修复版本，按 patch 发布。账号库、手动切号、备份/导入和既有 CLI 用法保持兼容；

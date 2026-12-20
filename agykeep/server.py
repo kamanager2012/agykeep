@@ -257,6 +257,7 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     "token_type": (cred.get("token") or {}).get("token_type") or "",
                     "scope": cred.get("scope") or "",
                     "auth_method": cred.get("auth_method") or "",
+                    "unified": mod_accounts.is_unified_credential(cred),
                     "has_refresh_token": bool((cred.get("token") or {}).get("refresh_token")),
                     "id_token_email": cred.get("id_token_email") or "",
                 })
@@ -321,10 +322,12 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 self._json(dict(ok=True, **mod_update.check_update(force=(qs.get("force") or "") == "1")))
             elif path.path == "/api/import/sources":
                 live_email = ""
+                live_unified = False
                 try:
                     cred = mod_accounts.read_live_credential()
                     if cred:
                         live_email = mod_accounts.account_claims(cred).get("email") or ""
+                        live_unified = mod_accounts.is_unified_credential(cred)
                 except Exception:
                     pass
                 am_rows = []
@@ -334,7 +337,8 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     am_rows = []
                 self._json({"live_email": live_email,
-                            "live_path": str(mod_state.LIVE_TOKEN),
+                            "live_path": str(mod_accounts.active_live_token_path()),
+                            "live_unified": live_unified,
                             "ccswitch": [str(mod_state.CC_STORE)] if mod_state.CC_STORE.exists() else [],
                             "am": {"dir": str(mod_state.AM_STORE), "accounts": am_rows}})
             elif path.path == "/api/add/poll":

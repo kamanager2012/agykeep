@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 327](https://img.shields.io/badge/tests-327%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 338](https://img.shields.io/badge/tests-338%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -56,7 +56,8 @@ All 6 screenshots below (hero dashboard above + Accounts, Request Logs, Usage, S
 ## The problem
 
 Antigravity CLI stores exactly one Google login at a time, in a plain local file:
-`~/.gemini/antigravity-cli/antigravity-oauth-token`. Switching accounts usually means logging out,
+`~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (with its 0-byte `antigravity-oauth-token-unified-session` marker
+for `agy 1.6.1+`) or legacy `antigravity-oauth-token`. Switching accounts usually means logging out,
 going through the browser again, and losing the running session — which happens many times a day
 when you juggle accounts or run out of quota.
 
@@ -75,8 +76,8 @@ when you juggle accounts or run out of quota.
 ## Why risk is low
 
 Think of it as a **manual account switcher, automated**: every time `agy` starts it reads the local
-`~/.gemini/antigravity-cli/antigravity-oauth-token`; this tool only atomically replaces that
-credential with another logged-in account, and the next `agy` process reads it through its normal
+`~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (with `-session` marker) or legacy `antigravity-oauth-token`;
+this tool only atomically replaces that credential with another logged-in account (and removes any stale file of the other format), and the next `agy` process reads it through its normal
 startup path — **exactly equivalent** to logging out and logging in again by hand.
 
 What it explicitly does not do: forward or intercept model requests, modify request headers or the
@@ -323,7 +324,7 @@ product boundary, not an omission.
 | `~/.config/agykeep/usage-cache.json` | Token-ledger disk cache |
 | `~/.config/agykeep/backups/` | Manual / upgrade backups (newest 10 kept) |
 | `~/.config/agykeep/profiles/` | Parallel-instance config directories |
-| `~/.gemini/antigravity-cli/antigravity-oauth-token` | Current agy credential (atomically replaced) |
+| `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (+ `-session`) / `antigravity-oauth-token` | Current agy credential (supports both unified and legacy formats; atomically replaced with stale-format cleanup) |
 | `~/.gemini/antigravity-cli/log/cli-*.log` | Call counts, account attribution and failure diagnostics for dashboard/settings |
 | `~/.gemini/antigravity-cli/conversations/*.db` | Conversations and token usage (read-only) |
 | `~/.gemini/antigravity-cli/conversation_summaries.db` | Conversation list (read-only) |

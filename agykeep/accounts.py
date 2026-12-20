@@ -404,6 +404,10 @@ def dedupe_store(store: dict) -> list[tuple[str, str]]:
 def _same_live_state(acct: dict, cred: dict) -> bool:
     """live 文件与账号库里的凭据是否是同一份状态（用于避免轮询触发无意义写盘）。"""
     old = acct.get("credential") or {}
+    if bool(old.get("unified")) != bool(cred.get("unified")):
+        return False
+    if (old.get("auth_method") or "") != (cred.get("auth_method") or ""):
+        return False
     old_tok = old.get("token") or {}
     new_tok = cred.get("token") or {}
     for key in ("access_token", "refresh_token", "expiry", "expiry_time", "token_type"):
@@ -786,6 +790,99 @@ def enrich_identity(acct: dict) -> None:
 
 
 
+def is_unified_credential(cred: dict | None) -> bool:
+    """是否为 agy 1.6.1+ 的 unified 凭据（需要 -unified 文件 + -unified-session 标记）。"""
+    return isinstance(cred, dict) and bool(cred.get("unified"))
+
+
+
+def _is_managed_token_path(path: Path) -> bool:
+    return path.name in (mod_state.LEGACY_TOKEN_NAME, mod_state.UNIFIED_TOKEN_NAME)
+
+
+
+def _read_token_file(path: Path) -> dict | None:
+    try:
+        if path.exists():
+            data = json.loads(path.read_text("utf-8"))
+            if (isinstance(data, dict) and isinstance(data.get("token"), dict)
+                    and (data["token"].get("refresh_token") or data["token"].get("access_token"))):
+                return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+
+def token_dir_candidates(cli_dir: Path) -> list[Path]:
+    """按 agy 1.6.1 真实加载优先级返回凭据候选路径。
+
+    仅当 antigravity-oauth-token-unified 与 -unified-session 同时存在时，
+    agy 才会加载 unified 文件；否则会忽略 -unified 并回退 legacy 文件。
+    """
+    unified = cli_dir / mod_state.UNIFIED_TOKEN_NAME
+    session = cli_dir / mod_state.UNIFIED_SESSION_NAME
+    legacy = cli_dir / mod_state.LEGACY_TOKEN_NAME
+    if unified.exists() and session.exists():
+        return [unified, legacy]
+    return [legacy, unified]
+
+
+
+def read_token_from_dir(cli_dir: Path) -> tuple[dict | None, Path | None]:
+    for cand in token_dir_candidates(cli_dir):
+        data = _read_token_file(cand)
+        if data is not None:
+            return data, cand
+    return None, None
+
+
+
+def _unlink_quiet(path: Path) -> None:
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
+
+def write_token_to_dir(cli_dir: Path, cred: dict) -> list[Path]:
+    """把凭据写入指定 antigravity-cli 目录，并清理冲突格式的残留文件。"""
+    cli_dir.mkdir(parents=True, exist_ok=True)
+    unified = cli_dir / mod_state.UNIFIED_TOKEN_NAME
+    session = cli_dir / mod_state.UNIFIED_SESSION_NAME
+    legacy = cli_dir / mod_state.LEGACY_TOKEN_NAME
+    payload = mod_util.json_dumps(cred)
+    if is_unified_credential(cred):
+        mod_util.atomic_write(unified, payload, 0o600)
+        if not session.exists():
+            mod_util.atomic_write(session, b"", 0o600)
+        else:
+            try:
+                os.chmod(session, 0o600)
+            except OSError:
+                pass
+        _unlink_quiet(legacy)
+        return [unified, session]
+    mod_util.atomic_write(legacy, payload, 0o600)
+    _unlink_quiet(unified)
+    _unlink_quiet(session)
+    return [legacy]
+
+
+
+def active_live_token_path() -> Path:
+    """返回当前生效的 live 凭据文件路径（兼容单文件覆盖测试）。"""
+    if not _is_managed_token_path(mod_state.LIVE_TOKEN):
+        return mod_state.LIVE_TOKEN
+    for cand in token_dir_candidates(mod_state.LIVE_TOKEN.parent):
+        if cand.exists():
+            return cand
+    return mod_state.LIVE_TOKEN
+
+
+
 def read_live_credential(attempts: int = 4) -> dict | None:
     """读 agy 当前凭据。
 
@@ -793,15 +890,14 @@ def read_live_credential(attempts: int = 4) -> dict | None:
     实测撞上过一次：状态显示「未登录」但文件 1 秒后就在。因此这里做短重试，
     避免把瞬时状态误判成未登录。
     """
+    managed = _is_managed_token_path(mod_state.LIVE_TOKEN)
     for i in range(attempts):
-        try:
-            if mod_state.LIVE_TOKEN.exists():
-                data = json.loads(mod_state.LIVE_TOKEN.read_text("utf-8"))
-                if (isinstance(data, dict) and isinstance(data.get("token"), dict)
-                        and (data["token"].get("refresh_token") or data["token"].get("access_token"))):
-                    return data
-        except (OSError, ValueError):
-            pass
+        if managed:
+            data, _path = read_token_from_dir(mod_state.LIVE_TOKEN.parent)
+        else:
+            data = _read_token_file(mod_state.LIVE_TOKEN)
+        if data is not None:
+            return data
         if i + 1 < attempts:
             time.sleep(0.08 * (i + 1))
     return None
@@ -809,13 +905,14 @@ def read_live_credential(attempts: int = 4) -> dict | None:
 
 
 def backup_live() -> None:
-    if not mod_state.LIVE_TOKEN.exists():
+    src = active_live_token_path()
+    if not src.exists():
         return
     mod_state.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
         target = mod_state.BACKUP_DIR / f"antigravity-oauth-token.{stamp}"
-        shutil.copy2(mod_state.LIVE_TOKEN, target)
+        shutil.copy2(src, target)
         os.chmod(target, 0o600)
     except OSError:
         pass
@@ -828,6 +925,9 @@ def backup_live() -> None:
 
 
 
-def write_live_credential(cred: dict) -> None:
+def write_live_credential(cred: dict) -> list[Path]:
     backup_live()
+    if _is_managed_token_path(mod_state.LIVE_TOKEN):
+        return write_token_to_dir(mod_state.LIVE_TOKEN.parent, cred)
     mod_util.atomic_write(mod_state.LIVE_TOKEN, mod_util.json_dumps(cred), 0o600)
+    return [mod_state.LIVE_TOKEN]

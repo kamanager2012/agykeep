@@ -151,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = _subparser(sub,"import-ccswitch", help="整批导入 cc-switch 里已有的 agy 账号")
     sp.add_argument("path", nargs="?", help="默认 ~/.cc-switch/agy_accounts.json")
+    sp.add_argument("--refresh", action="store_true",
+                    help="导入时顺带用官方 agy -p /usage 续期已过期凭据（默认跳过，建议导入后运行 agykeep quota 一次完成）")
     sp.set_defaults(func=mod_cli.cmd_import_ccswitch)
 
     _subparser(sub,"dedupe", help="合并账号库里重复的同一 Google 账号").set_defaults(func=mod_cli.cmd_dedupe)

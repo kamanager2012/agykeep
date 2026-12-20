@@ -17,7 +17,7 @@ import time
 
 from pathlib import Path
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 
 STARTED_AT = time.time()
 
@@ -205,7 +205,7 @@ CC_STORE = Path(os.environ.get("CC_SWITCH_STORE", HOME / ".cc-switch" / "agy_acc
 
 AM_STORE = Path(os.environ.get("AGY_AM_DIR", HOME / ".antigravity_tools"))
 
-_SRC_CANDIDATES = (HOME / "agykeep", HOME / "agy-baton", HOME / "agy-switch")
+_SRC_CANDIDATES = (HOME / "agykeep", HOME / "agy-project" / "agykeep", HOME / "agy-baton", HOME / "agy-switch")
 SRC_DIR = Path(
     env_first("AGY_SRC_DIR")
     or next((str(p) for p in _SRC_CANDIDATES if p.exists()), str(_SRC_CANDIDATES[0]))
@@ -219,9 +219,13 @@ GEMINI_DIR = Path(os.environ.get("AGY_GEMINI_DIR", HOME / ".gemini"))
 
 CLI_DIR = GEMINI_DIR / "antigravity-cli"
 
+LEGACY_TOKEN_NAME = "antigravity-oauth-token"
+UNIFIED_TOKEN_NAME = "antigravity-oauth-token-unified"
+UNIFIED_SESSION_NAME = "antigravity-oauth-token-unified-session"
+
 LIVE_TOKEN = Path(
     env_first("AGYKEEP_LIVE", "AGY_BATON_LIVE", "AGY_SWITCH_LIVE")
-    or (CLI_DIR / "antigravity-oauth-token")
+    or (CLI_DIR / LEGACY_TOKEN_NAME)
 )
 
 IDE_TOKEN = GEMINI_DIR / "jetski-standalone-oauth-token"
@@ -311,8 +315,27 @@ MODEL_LABELS = {
     "gemini-4-argon-high": "Gemini 4 Argon (High)",
     "gemini-4-argon-medium": "Gemini 4 Argon (Medium)",
     "gemini-4-argon-low": "Gemini 4 Argon (Low)",
+    "gemini-4-argon-trial": "Gemini 4 Argon (Trial)",
+    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+    "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
     "gemini-pro-orchestrator-g1-pro": "Orchestrator (Argon)",
+    "gemini-helium": "Gemini Helium",
+    "gemini-helium-xhigh": "Gemini Helium (XHigh)",
+    "gemini-helium-high": "Gemini Helium (High)",
+    "gemini-helium-medium": "Gemini Helium (Medium)",
+    "gemini-helium-low": "Gemini Helium (Low)",
+    "gemini-4-helium": "Gemini 4 Helium",
+    "gemini-4-helium-xhigh": "Gemini 4 Helium (XHigh)",
+    "gemini-4-helium-high": "Gemini 4 Helium (High)",
+    "gemini-4-helium-medium": "Gemini 4 Helium (Medium)",
+    "gemini-4-helium-low": "Gemini 4 Helium (Low)",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "gemini-4-hydrogen-a": "Gemini 4 Hydrogen",
+    "gemini-4-hydrogen-tiered": "Gemini 4 Hydrogen",
+    "gemini-4-hydrogen-tiered-xhigh": "Gemini 4 Hydrogen (XHigh)",
+    "gemini-4-hydrogen-tiered-high": "Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-tiered-medium": "Gemini 4 Hydrogen (Medium)",
+    "gemini-4-hydrogen-tiered-low": "Gemini 4 Hydrogen (Low)",
     "gemini-4-hydrogen-xhigh": "Gemini 4 Hydrogen (XHigh)",
     "gemini-4-hydrogen-high": "Gemini 4 Hydrogen (High)",
     "gemini-4-hydrogen-medium": "Gemini 4 Hydrogen (Medium)",

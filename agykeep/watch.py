@@ -111,13 +111,15 @@ def cmd_doctor(_args) -> int:
     print(mod_core.bold("  agykeep 自检"))
     print(f"  python            {sys.version.split()[0]}")
     print(f"  agy               {shutil.which('agy') or '找不到'}  ({mod_quota.agy_version()})")
-    print(f"  live 凭据         {mod_state.LIVE_TOKEN}")
+    live_path = mod_accounts.active_live_token_path()
+    print(f"  live 凭据         {live_path}")
     cred = mod_accounts.read_live_credential()
     if cred:
         claims = mod_accounts.account_claims(cred)
         exp = mod_util.parse_ts((cred.get("token") or {}).get("expiry"))
-        print(mod_core.green("  live 状态         ") + f"已登录 {claims.get('email') or '?'}  token {mod_util.human_left(exp)}后过期")
-        print(f"  文件权限          {oct(mod_state.LIVE_TOKEN.stat().st_mode & 0o777)}")
+        mode = "unified" if mod_accounts.is_unified_credential(cred) else "legacy"
+        print(mod_core.green("  live 状态         ") + f"已登录 {claims.get('email') or '?'} ({mode})  token {mod_util.human_left(exp)}后过期")
+        print(f"  文件权限          {oct(live_path.stat().st_mode & 0o777)}")
     else:
         print(mod_core.red("  live 状态         读不到凭据文件"))
     with mod_util.file_lock():

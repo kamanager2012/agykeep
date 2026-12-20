@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -23,6 +24,38 @@ from . import util as mod_util
 # ---------------------------------------------------------------- 官方 agy 额度 / 续期
 
 _USAGE_TIMEOUT = 40
+_USAGE_INTERACTIVE_MARKERS = (
+    "waiting for authentication",
+    "paste the authorization code",
+    "open this link in a browser",
+    "starting oauth authentication flow",
+)
+
+
+def _kill_proc_group(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        try:
+            proc.terminate()
+        except OSError:
+            return
+    try:
+        proc.wait(timeout=1.5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=1.0)
+        except Exception:
+            pass
 
 
 def _usage_env(home: Path) -> dict:
@@ -36,6 +69,7 @@ def _usage_env(home: Path) -> dict:
     env["XDG_STATE_HOME"] = str(home / ".local" / "state")
     env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/tmp/agykeep-no-keyring"
     env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+    env["BROWSER"] = "/bin/true"
     env["NO_COLOR"] = "1"
     for key in ("GEMINI_API_KEY", "GOOGLE_GENAI_API_KEY", "GOOGLE_GEMINI_BASE_URL",
                 "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT"):
@@ -44,23 +78,21 @@ def _usage_env(home: Path) -> dict:
 
 
 def _usage_token_path(home: Path) -> Path:
-    return home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    return home / ".gemini" / "antigravity-cli" / mod_state.LEGACY_TOKEN_NAME
 
 
 def _write_usage_token(home: Path, cred: dict) -> None:
-    path = _usage_token_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mod_util.atomic_write(path, mod_util.json_dumps(cred), 0o600)
+    mod_accounts.write_token_to_dir(home / ".gemini" / "antigravity-cli", cred)
 
 
 def _read_usage_token(home: Path) -> dict | None:
-    try:
-        data = json.loads(_usage_token_path(home).read_text("utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("token"), dict):
-        return None
+    data, _path = mod_accounts.read_token_from_dir(home / ".gemini" / "antigravity-cli")
     return data
+
+
+def _has_interactive_marker(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in _USAGE_INTERACTIVE_MARKERS)
 
 
 def _run_usage(cred: dict) -> tuple[dict, str]:
@@ -74,15 +106,66 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
     home = Path(tempfile.mkdtemp(prefix="agykeep-usage-"))
     try:
         _write_usage_token(home, cred)
-        try:
-            proc = subprocess.run(
-                [mod_conversations.agy_binary(), "-p", "/usage"],
-                cwd=str(home), env=_usage_env(home), stdin=subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=_USAGE_TIMEOUT)
-        except subprocess.TimeoutExpired:
+        proc = subprocess.Popen(
+            [mod_conversations.agy_binary(), "-p", "/usage"],
+            cwd=str(home), env=_usage_env(home), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True)
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+        auth_prompt = threading.Event()
+
+        def _drain(stream, sink: list[str], watch_auth: bool) -> None:
+            if stream is None:
+                return
+            try:
+                for line in stream:
+                    sink.append(line)
+                    if watch_auth and _has_interactive_marker(line):
+                        auth_prompt.set()
+                        _kill_proc_group(proc)
+                        break
+            except Exception:
+                pass
+
+        t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_lines, False),
+                                 name="agykeep-usage-out", daemon=True)
+        t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_lines, True),
+                                 name="agykeep-usage-err", daemon=True)
+        t_out.start()
+        t_err.start()
+
+        deadline = time.monotonic() + _USAGE_TIMEOUT
+        timed_out = False
+        while proc.poll() is None and not auth_prompt.is_set():
+            if time.monotonic() >= deadline:
+                timed_out = True
+                _kill_proc_group(proc)
+                break
+            time.sleep(0.05)
+
+        if auth_prompt.is_set():
+            _kill_proc_group(proc)
+
+        for thread in (t_out, t_err):
+            thread.join(timeout=1.5)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        output = "".join(stdout_lines).strip()
+        stderr_text = "".join(stderr_lines).strip()
+        if auth_prompt.is_set():
+            raise mod_oauth.ReauthNeeded("官方 agy 静默认证失败（凭据已失效，需要重新登录）")
+        if timed_out:
+            if _has_interactive_marker(stderr_text):
+                raise mod_oauth.ReauthNeeded("官方 agy 静默认证失败（凭据已失效，需要重新登录）")
             raise RuntimeError("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT)
-        output = (proc.stdout or "").strip()
-        detail = ((proc.stderr or "").strip() or output)[-1200:]
+
+        detail = (stderr_text or output)[-1200:]
         if proc.returncode != 0:
             low = detail.lower()
             if ("not eligible" in low or "permission_denied" in low
@@ -228,7 +311,7 @@ def agy_version() -> str:
         except Exception:
             continue
     # 旧缓存比硬编码兜底更接近真实版本；探测失败时保留它。
-    return cached or "1.5.14"
+    return cached or "1.6.1"
 
 
 
@@ -341,6 +424,8 @@ def model_label(model: str) -> str:
                        ("-medium", " (Medium)"), ("-low", " (Low)")):
         if low.endswith(suffix):
             base = raw[: -len(suffix)]
+            if base.lower().endswith("-tiered"):
+                base = base[: -len("-tiered")]
             return mod_state.MODEL_LABELS.get(base, base.replace("-", " ").title()) + cn
     return raw.replace("-", " ").replace("_", " ").title()
 
@@ -788,8 +873,11 @@ def verify_switch_async(email: str) -> None:
     def run() -> None:
         ok, detail = False, ""
         try:
-            proc = subprocess.run([mod_conversations.agy_binary(), "models"], capture_output=True,
-                                  text=True, timeout=25)
+            env = os.environ.copy()
+            env["BROWSER"] = "/bin/true"
+            proc = subprocess.run([mod_conversations.agy_binary(), "models"],
+                                  stdin=subprocess.DEVNULL, env=env,
+                                  capture_output=True, text=True, timeout=25)
             ok = proc.returncode == 0
             if not ok:
                 detail = ((proc.stderr or proc.stdout or "").strip()

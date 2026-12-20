@@ -626,6 +626,7 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
             "project_id": (((quotas.get(acct["id"], {}) or {}).get("raw") or {})
                            .get("codeAssist") or {}).get("cloudaicompanionProject") or "",
             "token_hint": (token[:12] + "…") if token else "",
+            "unified": mod_accounts.is_unified_credential(cred),
             "has_refresh_token": bool((cred.get("token") or {}).get("refresh_token")),
             "calls": {
                 "today": st.get("today", 0), "window": st.get("window", 0),
@@ -671,6 +672,8 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
             "known": bool(live_email),
             "token_hint": (live_token[:12] + "…") if live_token else "",
             "auth_method": (live or {}).get("auth_method") or "",
+            "unified": mod_accounts.is_unified_credential(live),
+            "token_file": mod_accounts.active_live_token_path().name,
         },
         "active": store.get("active"),
         "switch_reverted": reverted,

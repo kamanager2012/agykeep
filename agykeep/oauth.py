@@ -61,6 +61,11 @@ def _login_env(home: Path) -> dict:
 
 
 def _read_login_token(home: Path) -> dict:
+    from . import accounts as mod_accounts
+    cli_dir = home / ".gemini" / "antigravity-cli"
+    data, _path = mod_accounts.read_token_from_dir(cli_dir)
+    if data is not None:
+        return data
     path = home / _TOKEN_REL
     try:
         raw = json.loads(path.read_text("utf-8"))

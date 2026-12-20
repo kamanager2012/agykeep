@@ -26,7 +26,7 @@ function renderSettings() {
         row('语言', '界面与 CLI 默认语言', '<select onchange="setLanguage(this.value)"><option value="zh"' + (cfg.language !== 'en' ? ' selected' : '') + '>中文</option><option value="en"' + (cfg.language === 'en' ? ' selected' : '') + '>English</option></select>') +
         row('agy 版本', 'Antigravity CLI 主程序版本', '<b class="mono">' + esc(st.agy_version) + '</b>') +
         row('agykeep 版本', '本工具（精简版）版本', '<b class="mono">v' + esc(st.lite_version) + '</b>') +
-        row('凭据存储', 'agy 的登录凭据所在位置', '<span>' + trText('文件') + (UI_LANG === 'en' ? ' (' : '（') + esc(st.storage || trText('WSL 检测')) + (UI_LANG === 'en' ? ')' : '）') + '</span>') +
+        row('凭据存储', 'agy 的登录凭据所在位置', '<span>' + trText('文件') + (UI_LANG === 'en' ? ' (' : '（') + esc(live.token_file || st.storage || trText('WSL 检测')) + (UI_LANG === 'en' ? ')' : '）') + '</span>') +
         row('当前登录', 'agy 正在使用的账号', '<span>' + esc(live.email || '未登录') + '<span class="muted"> · ' + esc(live.expires_text || '') + '</span></span>') +
         row('access token', '当前凭据的令牌指纹', '<span class="mono">' + esc(live.token_hint || '—') + '</span>') +
         row('运行中会话', '进程内缓存旧凭据，切换后需重启', UI_LANG === 'en' ? '<b>' + (st.running_count || 0) + '</b>' : '<b>' + (st.running_count || 0) + '</b> 个') +

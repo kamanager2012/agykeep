@@ -46,23 +46,17 @@ def _prepare_profile(store: dict, target: dict) -> Path:
     cli_dir = profile / "antigravity-cli"
     profile.mkdir(parents=True, exist_ok=True)
     os.chmod(profile, 0o700)
-    token_path = cli_dir / "antigravity-oauth-token"
-    if token_path.exists():
-        try:
-            existing = json.loads(token_path.read_text("utf-8"))
-        except (OSError, ValueError):
-            existing = None
-        if existing:
-            aid, _ = mod_accounts.find_account(store, existing)
-            if aid is None:
-                same_token = ((existing.get("token") or {}).get("refresh_token") ==
-                              (target.get("credential") or {}).get("token", {}).get("refresh_token"))
-                if not same_token:
-                    raise ValueError("实例目录已被其他账号占用")
-            elif aid != target["id"]:
+    existing, _existing_path = mod_accounts.read_token_from_dir(cli_dir)
+    if existing:
+        aid, _ = mod_accounts.find_account(store, existing)
+        if aid is None:
+            same_token = ((existing.get("token") or {}).get("refresh_token") ==
+                          (target.get("credential") or {}).get("token", {}).get("refresh_token"))
+            if not same_token:
                 raise ValueError("实例目录已被其他账号占用")
-    cli_dir.mkdir(parents=True, exist_ok=True)
-    mod_util.atomic_write(token_path, mod_util.json_dumps(target["credential"]), 0o600)
+        elif aid != target["id"]:
+            raise ValueError("实例目录已被其他账号占用")
+    mod_accounts.write_token_to_dir(cli_dir, target["credential"])
     link = profile / "config"
     if mod_state.SHARED_CONFIG.exists() and not link.exists():
         try:
@@ -85,10 +79,7 @@ def _prepare_profile(store: dict, target: dict) -> Path:
 
 
 def _sync_profile_token(profile: Path) -> None:
-    try:
-        cred = json.loads((profile / "antigravity-cli" / "antigravity-oauth-token").read_text("utf-8"))
-    except (OSError, ValueError):
-        return
+    cred, _path = mod_accounts.read_token_from_dir(profile / "antigravity-cli")
     if not isinstance(cred, dict):
         return
     with mod_accounts.store_txn() as store:
