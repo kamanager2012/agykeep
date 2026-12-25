@@ -388,7 +388,12 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     settings = mod_notify.load_settings(store)
                     keyring = bool(payload["keyring"]) if "keyring" in payload else settings["keyring"]
                     full_sync = bool(payload["full_sync"]) if "full_sync" in payload else settings["full_sync"]
+                    desktop_sync = (bool(payload["desktop_sync"]) if "desktop_sync" in payload
+                                    else bool(settings.get("desktop_sync")))
                     restart = bool(payload["restart"]) if "restart" in payload else settings["restart_after_switch"]
+                    targets = payload.get("targets") if isinstance(payload.get("targets"), list) else None
+                    if targets is None:
+                        targets = ["desktop"] if desktop_sync else None
                     conv_hint = str(payload.get("conversation") or "").strip()
                     if not mod_state.CONV_ID_RE.match(conv_hint):
                         conv_hint = ""
@@ -396,7 +401,7 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     target = mod_switch.switch_to(payload.get("id", ""), store, verbose=False,
                                        do_refresh=False,
                                        keyring=keyring, full_sync=full_sync, restart=restart,
-                                       conversation=conv_hint)
+                                       conversation=conv_hint, targets=targets)
                     mod_accounts.save_store(store)
                 mod_conversations.audit_log("switch", id=target.get("id"), email=mod_accounts.account_email(target),
                           restarted=bool(target.get("_switch_restarted")))

@@ -5,6 +5,21 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.0（竞品借鉴：加密快照与备份、多端/GCP 同步、切号预检、网络诊断、TUI 与 JSON）
+
+> 合规边界不变：不反代/不中转模型请求、凭据不出本机、不改 agy 可执行文件、不做云端同步、仅监听 `127.0.0.1`、
+> 不提供自动账号轮换。借鉴对象与取舍见 [`docs/design/v1.6.0-competitor-adoption.md`](docs/design/v1.6.0-competitor-adoption.md)。
+
+- **切号前自动回采 + AES-256-GCM 加密快照**：每次 `switch_to` 在回采旧号最新 token 后、写入新凭据前，把账号库打包为 tar.gz 并用本机随机 256 位快照密钥加密存入 `~/.config/agykeep/snapshots/*.tar.gz.enc`（文件 `0600`，默认保留 30 份）；密钥在本机 `snapshot.key`（`0600`，可用 `AGYKEEP_SNAPSHOT_KEY_FILE` 覆盖），损坏/长度错误时拒绝覆盖以免历史快照失效。快照失败仅告警、不阻断切换。新增 `agykeep snapshots [list|restore <文件> --force|prune --keep N] [--json]`；恢复走白名单校验并自动先做明文安全备份。实测快照密文不含 token/邮箱明文。
+- **口令加密备份**：`agykeep backup --encrypt`（可配 `--passphrase-file` / `AGYKEEP_PASSPHRASE` / 交互式二次输入）输出 `agykeep-<时间>.tar.gz.enc`，使用 PBKDF2-HMAC-SHA256（210,000 次迭代，上限 2,000,000 防恶意信封）派生 AES-256-GCM 密钥，信封头字段由 AAD 认证；`restore` 自动识别明文/加密备份并支持 `--passphrase-file`；口令不落盘、不进 argv；恢复前安全备份逻辑保留。
+- **`--target` 多端同步**：`use/switch/s/pick/preflight` 新增可重复 `--target cli|desktop|ide|all`（`cli` 始终写入，`desktop`/`ide` 追加，`all` 三者全部；旧 `--full-sync` 保留并等价于追加 `ide`）。桌面端目标按 `aoxzh/agysw` 契约同步：删除 `credential-user-scope`，更新 `app_storage.json` 的 `agy.onboarding.lastLoginUsername` 与 `agy.onboarding.lastLoginIsGcpTos`（字符串 `"true"/"false"`）；按 Linux/macOS/Windows 自动定位目录（`AGY_DESKTOP_HOME` 可覆盖），未安装时跳过，损坏 JSON 不覆盖并告警。IDE 目标保留 jetski / oauth_creds / google_accounts，其中 `google_accounts.json` 改为合并保留 `old` 历史、去重、损坏不覆盖。**未做** `state.vscdb` SQLite 注入。
+- **GCP pay-as-you-go 项目模式**：严格以凭据顶层 `auth_method == "gcp"` + `project_id` 判定 GCP（缺省为 consumer，不凭 `project_id` 猜 GCP，与 agysw 一致）；账号身份按 `(sub/email, project)` 区分，同邮箱 consumer 与不同 GCP 项目账号可共存（新 id 形如 `<sub/email>:gcp:<project>`，`region` 缺省 `global`）；导入/导出保留 `auth_method`/`region`，导出文件顶层字段与凭据冲突时以凭据为准。切号后同步 `settings.json`：总是清理 `modelProvider == "gemini"` 残留；GCP 写入 `gcp: {project, location}`（文件不存在时创建）；consumer 清理已有 `gcp` 块；其余设置保留、损坏文件不改动。
+- **切号守卫与只读预检 `preflight`**：禁用账号与凭据已记录 scope 但缺 `aicode` scope 时默认阻止切换（`--force` 可强制并写入警告；未记录 scope 视为未知放行）；`ineligible_reason` 仍只警告。`agykeep preflight [账号] [--json]` 只读、不联网、不改账号库，检查账号状态/凭据完整与可写目录/运行会话/钥匙串/桌面与 IDE 目标/快照目录。
+- **网络/代理/地区诊断 `netcheck`**：`agykeep netcheck [--json] [--timeout N] [--no-connect]` 只做代理环境变量脱敏与 TCP 探测、DNS 解析、到 `oauth2.googleapis.com` / `cloudcode-pa.googleapis.com` 的 TLS 握手（直连失败时经 HTTP(S) 代理 CONNECT）与本机 agy 日志特征扫描（`UNSUPPORTED_LOCATION`、429、stream idle timeout 等）；**不发任何 HTTP 请求、不带 Google 凭据**，代理 URL 用户名/密码脱敏输出。
+- **终端 TUI `pick` 与脚本输出 `use --json`**：`agykeep pick` 纯标准库 termios 原始模式（↑/↓、j/k、g/G、Enter、q）选号后复用切号流程；`use --json` 输出脱敏结果（id/email/核对/目标/快照/桌面与 settings 同步状态/警告），不启动 agy、不输出 token 或 refresh_token。
+- **Web UI / 设置**：新增 `desktop_sync` 设置项（默认关），开启后 `/api/switch` 默认追加桌面端同步目标；`/api/switch` 也接受显式 `targets` 列表；设置页新增中英文开关文案。
+- **健壮性与测试**：修复 `switch_to` 上次 `_switch_*` 字段残留；测试隔离补齐 `CONFIG_DIR`（避免污染真实 `~/.config/agykeep` 快照目录）；新增 `tests/test_encryption_snapshots.py`、`tests/test_preflight_targets.py`、`tests/test_netcheck_pick.py`（AES/GCM 标准向量、篡改与口令、备份/快照/密钥损坏、预检与守卫、多端/GCP 同步、JSON 脱敏、代理回退、TUI 与 CLI 参数）；全量 `379` 项测试通过。
+
 ### 1.5.3（适配 agy 1.6.1 unified 凭据双格式、`/usage` 快速失败与 `import-ccswitch` 优化）
 
 - **unified / legacy 凭据双格式适配**：支持 `agy 1.6.1` 使用的 `antigravity-oauth-token-unified`（配合 0 字节 `antigravity-oauth-token-unified-session` 标记）与旧版 `antigravity-oauth-token`。切换或写入任意一种格式时自动清理另一种格式的残留文件（避免 `-unified` + `-session` 抢先覆盖 legacy 凭据），并保持 `0600` 权限与切换前备份。单文件覆盖测试（如 `AGYKEEP_LIVE=.../live.json`）保持兼容。

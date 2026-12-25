@@ -67,11 +67,16 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-sync", action="store_true", help="不先把当前登录收回账号库")
         sp.add_argument("--no-refresh", action="store_true", help="兼容旧参数（不再需要；续期交给官方 agy）")
         sp.add_argument("--verify", action="store_true", help="切换后跑一次 agy models 验证")
-        sp.add_argument("--force", action="store_true", help="兼容旧参数（资格预检已移除）")
+        sp.add_argument("--force", action="store_true",
+                        help="即使账号被禁用或缺少 aicode scope 也强制切换")
         sp.add_argument("--restart", action="store_true",
                         help="抢占式：结束正在跑的 agy 会话并在原窗口重启续接（会中断当前回合）")
         sp.add_argument("--full-sync", action="store_true",
                         help="同时写 IDE/语言服务兼容凭据（jetski-standalone / oauth_creds / google_accounts）")
+        sp.add_argument("--target", dest="targets", action="append",
+                        choices=("cli", "desktop", "ide", "all"),
+                        help="额外同步目标（可重复）：cli / desktop / ide / all；cli 始终写入")
+        sp.add_argument("--json", action="store_true", help="输出 JSON（不启动 agy，凭据/token 不输出）")
         sp.add_argument("--keyring", dest="keyring", action="store_true", default=True,
                         help="同步写入系统钥匙串（与 Antigravity-Manager 一致，默认开）")
         sp.add_argument("--no-keyring", dest="keyring", action="store_false", help="不写系统钥匙串")
@@ -87,19 +92,65 @@ def build_parser() -> argparse.ArgumentParser:
     _use_parser("switch", "`use` 的别名（AM CLI 风格）")
     _use_parser("s", "`switch` 的短别名")
 
+    sp = _subparser(sub,"preflight", help="切号前预检：账号 / 凭据可写 / 运行会话 / 钥匙串 / 同步目标")
+    sp.add_argument("account", nargs="?", help="要预检的账号（不写只检查环境）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp.add_argument("--restart", action="store_true", help="按切换到时会使用 --restart 预检")
+    sp.add_argument("--no-sync", action="store_true", help="按切换到时会使用 --no-sync 预检")
+    sp.add_argument("--no-keyring", action="store_true", help="按切换到时会使用 --no-keyring 预检")
+    sp.add_argument("--target", dest="targets", action="append",
+                    choices=("cli", "desktop", "ide", "all"), help="额外同步目标（可重复）")
+    sp.add_argument("--full-sync", action="store_true", help="按使用 IDE 兼容文件同步预检")
+    sp.set_defaults(func=mod_cli.cmd_preflight)
+
+    sp = _subparser(sub,"netcheck", help="网络/代理/地区诊断（DNS/TCP/TLS + 本机日志扫描；不发 HTTP 请求、不带凭据）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp.add_argument("--timeout", type=float, default=6.0, help="单次探测超时秒（默认 6）")
+    sp.add_argument("--no-connect", action="store_true", help="只做本地环境/DNS/日志检查，不做 TLS 握手")
+    sp.set_defaults(func=mod_cli.cmd_netcheck)
+
+    sp = _subparser(sub,"pick", help="终端 TUI 选号并切换（↑/↓ 或 j/k 选择，Enter 切换）")
+    sp.add_argument("--restart", action="store_true", help="切换后抢占式重启运行中的 agy 会话")
+    sp.add_argument("--full-sync", action="store_true", help="同时写 IDE 兼容凭据")
+    sp.add_argument("--target", dest="targets", action="append",
+                    choices=("cli", "desktop", "ide", "all"), help="额外同步目标（可重复）")
+    sp.add_argument("--no-keyring", action="store_true", help="不写系统钥匙串")
+    sp.add_argument("--no-sync", action="store_true", help="不先把当前登录收回账号库")
+    sp.add_argument("-c", "--continue", dest="continue_after", action="store_true",
+                    help="切完在当前终端续接最近对话")
+    sp.add_argument("--conversation", metavar="ID", default=None, help="切完续接指定对话")
+    sp.add_argument("--switch-only", "--no-continue", dest="switch_only", action="store_true",
+                    help="只切账号，不启动 agy")
+    sp.add_argument("--verify", action="store_true", help="切换后跑一次 agy models 验证")
+    sp.set_defaults(func=mod_cli.cmd_pick)
+
     sp = _subparser(sub,"verify", help="自检：账号库 / 实时凭据 / 官方 agy 可用性 / 环境")
     sp.add_argument("--json", action="store_true", help="输出 JSON")
     sp.add_argument("--quota", action="store_true", help="同时用官方 agy -p /usage 验证额度查询")
     sp.set_defaults(func=mod_cli.cmd_verify)
 
-    sp = _subparser(sub,"backup", help="备份账号库/额度历史（0600 tar.gz）")
+    sp = _subparser(sub,"backup", help="备份账号库/额度历史（0600 tar.gz；--encrypt 为 AES-256-GCM 加密）")
     sp.add_argument("--out", help="输出文件（默认 ~/.config/agykeep/backups/）")
+    sp.add_argument("--encrypt", action="store_true",
+                    help="用口令加密备份（口令来自 AGYKEEP_PASSPHRASE 或终端输入）")
+    sp.add_argument("--passphrase-file", help="从文件读取备份口令（权限自管，首行/全文）")
     sp.set_defaults(func=mod_watch.cmd_backup)
 
-    sp = _subparser(sub,"restore", help="从备份恢复数据（会覆盖，须 --force）")
-    sp.add_argument("archive", help="backup 生成的 tar.gz")
+    sp = _subparser(sub,"restore", help="从备份恢复数据（自动识别加密备份；会覆盖，须 --force）")
+    sp.add_argument("archive", help="backup / snapshots 生成的文件")
     sp.add_argument("--force", action="store_true", help="确认覆盖当前账号库")
+    sp.add_argument("--passphrase-file", help="加密备份的口令文件")
     sp.set_defaults(func=mod_watch.cmd_restore)
+
+    sp = _subparser(sub,"snapshots", aliases=["snapshot", "snaps"],
+                    help="切号前自动加密快照：列表 / 恢复 / 清理")
+    sp.add_argument("snapshot_action", nargs="?", default="list",
+                    choices=["list", "restore", "prune"], help="操作（默认 list）")
+    sp.add_argument("name", nargs="?", help="快照文件名（restore 用）")
+    sp.add_argument("--force", action="store_true", help="确认用快照覆盖当前账号库（会先自动备份）")
+    sp.add_argument("--keep", type=int, default=30, help="prune 保留最近几份（默认 30）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON（list 用）")
+    sp.set_defaults(func=mod_watch.cmd_snapshots)
 
     sp = _subparser(sub,"conv", help="阅读某个 agy 会话的内容（默认最近一次）")
     sp.add_argument("conversation", nargs="?", help="完整 ID / 前缀（默认最近一次）")

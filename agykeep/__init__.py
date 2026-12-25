@@ -22,6 +22,12 @@ from . import net as _net
 from . import oauth as _oauth
 from . import quota as _quota
 from . import switch as _switch
+from . import crypto as _crypto
+from . import vault as _vault
+from . import targets as _targets
+from . import preflight as _preflight
+from . import netcheck as _netcheck
+from . import pick as _pick
 from . import render as _render
 from . import web as _web
 from . import settings as _settings
@@ -46,7 +52,8 @@ from . import cli_main as _cli_main
 
 _MODULES = (
     _state, _core, _util, _accounts, _credentials, _net, _oauth, _quota,
-    _switch, _render, _web, _settings, _notify, _import_am, _update, _calls,
+    _switch, _crypto, _vault, _targets, _preflight, _netcheck, _pick,
+    _render, _web, _settings, _notify, _import_am, _update, _calls,
     _quota_stats, _usage_events, _request_log, _usage_hours, _conversations,
     _server, _serve, _profiles, _cli, _desktop, _service, _mcp, _watch, _cli_main,
 )

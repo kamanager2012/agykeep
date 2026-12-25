@@ -5,6 +5,8 @@
 > [!NOTE]
 > 本文档为 **2026-11-26 架构调研快照**，保留用于追溯早期决策背景；其中提及的缺口已按当前版本的真实形态演进。
 > 当前版本能力与使用方式请以 [README.md](../../README.md) 与 [CHANGELOG.md](../../CHANGELOG.md) 为准。本工具**永久禁止**反向代理、请求转发或账号共享。
+> v1.6.0 在不越过合规红线的范围内落地了部分借鉴项（加密快照/备份、多端与 GCP 同步、预检、网络诊断、TUI/JSON），
+> 详见 [v1.6.0-competitor-adoption.md](v1.6.0-competitor-adoption.md)。
 
 范围：GitHub 上能搜到的、与 Antigravity 账号/额度/CLI 相关的仓库。
 数据来自 GitHub Search API（`antigravity switch / account / quota / manager / oauth / cli` 五组查询，去重后按 star 排序）。

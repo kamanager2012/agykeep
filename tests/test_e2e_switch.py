@@ -38,8 +38,9 @@ class SwitchChainTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="agykeep-e2e-"))
         self.saved = {n: getattr(agy, n) for n in
-                      ("STORE_PATH", "LOCK_PATH", "LIVE_TOKEN", "BACKUP_DIR",
+                      ("CONFIG_DIR", "STORE_PATH", "LOCK_PATH", "LIVE_TOKEN", "BACKUP_DIR",
                        "PROFILE_DIR", "SHARED_CONFIG", "CLI_DIR")}
+        agy.CONFIG_DIR = self.tmp / "config"
         agy.STORE_PATH = self.tmp / "accounts.json"
         agy.LOCK_PATH = self.tmp / "lock"
         agy.LIVE_TOKEN = self.tmp / "live.json"

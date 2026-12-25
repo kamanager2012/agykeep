@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
 import os
 import secrets
@@ -10,6 +11,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import accounts as mod_accounts
 from . import calls as mod_calls
@@ -17,7 +19,10 @@ from . import conversations as mod_conversations
 from . import core as mod_core
 from . import credentials as mod_credentials
 from . import import_am as mod_import_am
+from . import netcheck as mod_netcheck
 from . import oauth as mod_oauth
+from . import pick as mod_pick
+from . import preflight as mod_preflight
 from . import profiles as mod_profiles
 from . import quota as mod_quota
 from . import quota_stats as mod_quota_stats
@@ -238,9 +243,42 @@ def switch_launch_plan(args, *, interactive: bool, restarted: bool) -> tuple:
 
 
 
+def switch_result_payload(target: dict, store: dict) -> dict:
+    """`use --json` 输出：只含账号/文件/核对信息，绝不包含 token 或凭据内容。"""
+    extra = target.get("_switch_extra") or {}
+    rr = target.get("_switch_restarted") or {}
+    desktop = extra.get("desktop") or {}
+    return {
+        "ok": True,
+        "id": target.get("id"),
+        "email": mod_accounts.account_email(target),
+        "label": mod_accounts.account_label(target),
+        "active": store.get("active"),
+        "verified": bool(target.get("_switch_verified")),
+        "keyring_verified": target.get("_switch_keyring"),
+        "files": target.get("_switch_files") or [],
+        "targets": target.get("_switch_targets") or ["cli"],
+        "snapshot": target.get("_switch_snapshot") or "",
+        "snapshot_error": target.get("_switch_snapshot_error") or "",
+        "desktop": ({"available": bool(desktop.get("available")),
+                     "storage_updated": desktop.get("storage_updated") or [],
+                     "removed_scope": desktop.get("removed_scope") or [],
+                     "errors": desktop.get("errors") or []} if desktop else None),
+        "ide_files": (extra.get("ide") or {}).get("files") or [],
+        "settings": extra.get("settings") or None,
+        "warning": target.get("_switch_warning") or "",
+        "restarted": {"respawned": rr.get("respawned") or [],
+                      "killed": int(rr.get("killed") or 0),
+                      "failed": rr.get("failed") or [],
+                      "terminal": bool((rr.get("terminal") or {}).get("ok"))},
+    }
+
+
+
 def cmd_use(args) -> int:
     # 选号（--best 可能要拉额度）和续期都是网络操作，放在全局锁之外：
     # 锁内只做凭据写入与账号库事务，避免 Google 变慢时把所有 CLI/UI 一起卡住。
+    json_mode = bool(getattr(args, "json", False))
     store = mod_accounts.get_store()
     account = args.account
     if getattr(args, "best", False):
@@ -253,8 +291,11 @@ def cmd_use(args) -> int:
         if not rec:
             raise SystemExit("没有可用账号：要么都不可用，要么额度还没取到")
         account = rec["id"]
-        print(mod_core.dim("  智能选号：" + rec["email"] + "（综合余量 " + str(rec["score"]) + "%）"))
+        print(mod_core.dim("  智能选号：" + rec["email"] + "（综合余量 " + str(rec["score"]) + "%）"),
+              file=(sys.stderr if json_mode else sys.stdout))
     if not account:
+        if json_mode:
+            raise SystemExit("--json 需要账号参数或 --best")
         if not sys.stdin.isatty():
             raise SystemExit("缺少账号参数（非交互环境请写序号/邮箱）")
         account = pick_account(store)
@@ -267,18 +308,28 @@ def cmd_use(args) -> int:
                                do_refresh=False, force=args.force,
                                keyring=args.keyring, full_sync=args.full_sync,
                                restart=args.restart,
-                               conversation=(getattr(args, "conversation", None) or ""))
+                               conversation=(getattr(args, "conversation", None) or ""),
+                               targets=getattr(args, "targets", None),
+                               verbose=not json_mode)
             mod_accounts.save_store(store)
         except SystemExit:
             raise
         except mod_oauth.ReauthNeeded as exc:
             raise SystemExit(str(exc))
     if args.verify:
-        print(mod_core.dim("  验证登录…"))
-        code = verify_login()
+        if json_mode:
+            with contextlib.redirect_stdout(sys.stderr):
+                code = verify_login()
+        else:
+            print(mod_core.dim("  验证登录…"))
+            code = verify_login()
         if code != 0:
-            print(mod_core.red("  验证失败：agy models 没跑通，检查日志或重新登录"))
+            print(mod_core.red("  验证失败：agy models 没跑通，检查日志或重新登录"),
+                  file=(sys.stderr if json_mode else sys.stdout))
             return code
+    if json_mode:
+        print(json.dumps(switch_result_payload(target, store), ensure_ascii=False, indent=2))
+        return 0
     rr = target.get("_switch_restarted") or {}
     restarted = (bool(rr.get("respawned")) or int(rr.get("killed") or 0) > 0
                  or bool((rr.get("terminal") or {}).get("ok")))
@@ -299,6 +350,131 @@ def cmd_use(args) -> int:
         print(mod_core.dim("  手动续接: agy " + " ".join(resume_args)))
         return 1
     return 0
+
+
+
+def cmd_preflight(args) -> int:
+    store = mod_accounts.get_store()
+    target = mod_credentials.resolve_account(store, args.account) if getattr(args, "account", None) else None
+    result = mod_preflight.run_preflight(
+        store, target, restart=bool(getattr(args, "restart", False)),
+        sync=not bool(getattr(args, "no_sync", False)),
+        keyring=not bool(getattr(args, "no_keyring", False)),
+        targets=getattr(args, "targets", None),
+        full_sync=bool(getattr(args, "full_sync", False)))
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    print()
+    print(mod_core.bold("  切号前预检"))
+    if result.get("target"):
+        print(mod_core.dim("  目标账号: " + str(result["target"]["label"])))
+    print(mod_core.dim("  同步目标: " + ", ".join(result.get("targets") or [])))
+    print()
+    for c in result["checks"]:
+        if c["ok"]:
+            mark = mod_core.green("✓") if c["level"] != "info" else mod_core.dim("·")
+        else:
+            mark = mod_core.yellow("!") if c["level"] == "warn" else mod_core.red("✗")
+        print("  %s %-16s %s" % (mark, c["name"], c["detail"]))
+    print()
+    if result["problems"]:
+        print(mod_core.red("  %d 项需要处理" % result["problems"]))
+    elif result["warnings"]:
+        print(mod_core.yellow("  可以切换，有 %d 项提醒" % result["warnings"]))
+    else:
+        print(mod_core.green("  全部通过，可以切换"))
+    print()
+    return 0 if result["ok"] else 1
+
+
+
+def cmd_netcheck(args) -> int:
+    result = mod_netcheck.run_netcheck(timeout=float(getattr(args, "timeout", 6.0) or 6.0),
+                                       connect=not bool(getattr(args, "no_connect", False)))
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    print()
+    print(mod_core.bold("  网络 / 代理 / 地区诊断") + mod_core.dim("   平台 " + str(result["platform"])))
+    print()
+    if result["proxies"]:
+        print(mod_core.dim("  代理环境变量"))
+        for p in result["proxies"]:
+            tcp = p["tcp"]
+            state_txt = (mod_core.green("TCP ✓ %dms" % tcp["ms"]) if tcp["ok"]
+                         else mod_core.red("TCP ✗ " + str(tcp["error"])[:90]))
+            print("    %-14s %s  %s" % (p["var"], p["redacted"], state_txt))
+    else:
+        print(mod_core.dim("  代理环境变量") + " 未设置（HTTPS_PROXY / HTTP_PROXY / ALL_PROXY）")
+    print()
+    print(mod_core.dim("  DNS 解析"))
+    for row in result["dns"]:
+        if row["ok"]:
+            print("    %-28s → %s %s" % (row["host"], ", ".join(row["ips"][:4]),
+                                         mod_core.dim("(%dms)" % row["ms"])))
+        else:
+            print("    %-28s " % row["host"] + mod_core.red("✗ " + str(row["error"])[:100]))
+    print()
+    print(mod_core.dim("  Google 端点（仅 TLS 握手，不发 HTTP 请求、不带凭据）"))
+    for ep in result["endpoints"]:
+        if not ep.get("attempted"):
+            print("    %-28s %s" % (ep["host"], mod_core.dim("跳过（--no-connect）")))
+            continue
+        if ep["ok"]:
+            print("    %-28s %s %s" % (ep["host"], mod_core.green("✓ " + str(ep["via"])),
+                                       mod_core.dim("%s · %dms" % (ep.get("tls") or "", ep["attempts"][-1]["ms"]
+                                                                     if ep.get("attempts") else 0))))
+        else:
+            print("    %-28s " % ep["host"] + mod_core.red("✗ 不可达"))
+            for att in ep.get("attempts") or []:
+                print(mod_core.dim("        %s: %s" % (att.get("via") or "direct", str(att.get("error") or "")[:130])))
+    logs = result["logs"]
+    print()
+    print(mod_core.dim("  本机 agy 日志") + "  扫描 %d 份" % logs["files_scanned"])
+    labels = {"unsupported_location": "地区不支持", "quota_exhausted": "额度耗尽/429",
+              "stream_idle_timeout": "流空闲超时", "timeout": "超时", "auth": "认证失败",
+              "network": "网络错误"}
+    counts = logs["counts"]
+    nonzero = [k for k, v in counts.items() if v]
+    if nonzero:
+        print("    " + " · ".join("%s %d" % (labels.get(k, k), counts[k]) for k in nonzero))
+        for key in nonzero:
+            for line in (logs["recent"].get(key) or [])[-1:]:
+                print(mod_core.dim("      [%s] %s" % (labels.get(key, key), line[:150])))
+    else:
+        print(mod_core.dim("    未发现已知错误特征"))
+    if result.get("hints"):
+        print()
+        print(mod_core.bold("  建议"))
+        for hint in result["hints"]:
+            print("    - " + hint)
+    print()
+    if result["ok"]:
+        print(mod_core.green("  结论: ✓ 探测通过"))
+        return 0
+    print(mod_core.red("  结论: ✗ 存在不可达的必需项"))
+    return 1
+
+
+
+def cmd_pick(args) -> int:
+    store = mod_accounts.get_store()
+    selected = mod_pick.pick_account_tui(store)
+    if not selected:
+        print(mod_core.dim("  已取消"))
+        return 0
+    ns = SimpleNamespace(
+        account=selected, best=False, no_sync=bool(getattr(args, "no_sync", False)),
+        no_refresh=True, verify=bool(getattr(args, "verify", False)), force=False,
+        restart=bool(getattr(args, "restart", False)),
+        full_sync=bool(getattr(args, "full_sync", False)),
+        targets=getattr(args, "targets", None),
+        keyring=not bool(getattr(args, "no_keyring", False)),
+        continue_after=bool(getattr(args, "continue_after", False)),
+        conversation=getattr(args, "conversation", None),
+        switch_only=bool(getattr(args, "switch_only", False)), json=False)
+    return cmd_use(ns)
 
 
 

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from . import accounts as mod_accounts
 from . import calls as mod_calls
@@ -165,9 +166,21 @@ def cmd_doctor(_args) -> int:
     except Exception as exc:
         print(mod_core.red("  用量解析          失败: ") + str(exc)[:120])
     try:
-        archives = len([p for p in mod_state.BACKUP_DIR.glob("*.tar.gz") if p.is_file()])
+        archives = len([p for p in mod_state.BACKUP_DIR.glob("*.tar.gz*") if p.is_file()])
         print(f"  数据备份          {archives} 个（保留最近 10 个）")
     except OSError:
+        pass
+    try:
+        from . import vault as mod_vault
+        snaps = len(mod_vault.list_snapshots())
+        print(f"  切号前快照        {snaps} 个（加密，{mod_vault.snapshot_dir()}）")
+    except Exception:
+        pass
+    try:
+        from . import targets as mod_targets
+        ds = mod_targets.desktop_status()
+        print("  桌面端状态        " + ("已发现: " + ", ".join(ds["dirs"]) if ds["available"] else "未发现 Antigravity Desktop 配置目录"))
+    except Exception:
         pass
     print(mod_core.green("  自动切号          ") + "已移除（合规要求；请手动 agykeep use）")
     print()
@@ -180,13 +193,62 @@ def cmd_version(_args) -> int:
 
 
 def cmd_backup(args) -> int:
-    out = mod_accounts.backup_config(args.out or "")
+    out = mod_accounts.backup_config(
+        args.out or "", encrypt=bool(getattr(args, "encrypt", False)),
+        passphrase_file=getattr(args, "passphrase_file", None))
     print(mod_core.green("✓ 已备份 ") + str(out))
+    if getattr(args, "encrypt", False) or getattr(args, "passphrase_file", None):
+        print(mod_core.dim("  已用 AES-256-GCM 加密（口令不落盘；恢复时同样需要口令）"))
     return 0
 
 
 def cmd_restore(args) -> int:
-    info = mod_accounts.restore_config(args.archive, force=args.force)
+    info = mod_accounts.restore_config(
+        args.archive, force=args.force,
+        passphrase_file=getattr(args, "passphrase_file", None))
     print(mod_core.green("✓ 已恢复 ") + ", ".join(info["restored"]))
+    if info.get("encrypted"):
+        print(mod_core.dim("  来源: 加密备份（已解密校验）"))
+    print(mod_core.dim("  恢复前数据已自动备份: " + info["safety_backup"]))
+    return 0
+
+
+def cmd_snapshots(args) -> int:
+    import json
+    from . import vault as mod_vault
+    action = getattr(args, "snapshot_action", None) or "list"
+    if action == "list":
+        rows = mod_vault.list_snapshots()
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": True, "dir": str(mod_vault.snapshot_dir()),
+                              "count": len(rows), "snapshots": rows},
+                             ensure_ascii=False, indent=2))
+            return 0
+        print()
+        print(mod_core.bold("  切号前自动快照") + mod_core.dim("   " + str(mod_vault.snapshot_dir())))
+        if not rows:
+            print(mod_core.dim("  还没有快照（下次切号会自动创建）"))
+        else:
+            for row in rows:
+                when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["modified"]))
+                print("  %-34s %8.1f KB  %s" % (row["name"], row["size"] / 1024.0, when))
+            print()
+            print(mod_core.dim("  恢复: agykeep snapshots restore <文件名> --force"))
+        print()
+        return 0
+    if action == "prune":
+        deleted = mod_vault.prune_snapshots(keep=max(1, int(getattr(args, "keep", 30) or 30)))
+        print(mod_core.green("✓ 已清理 ") + f"{len(deleted)} 个旧快照")
+        return 0
+    name = str(getattr(args, "name", "") or "").strip()
+    if not name:
+        raise SystemExit("用法: agykeep snapshots restore <文件名> --force")
+    candidate = Path(name).expanduser()
+    if not candidate.is_file():
+        candidate = mod_vault.snapshot_dir() / name
+    if not candidate.is_file():
+        raise SystemExit(f"找不到快照: {name}（用 `agykeep snapshots` 查看）")
+    info = mod_accounts.restore_config(str(candidate), force=bool(getattr(args, "force", False)))
+    print(mod_core.green("✓ 已从快照恢复 ") + candidate.name)
     print(mod_core.dim("  恢复前数据已自动备份: " + info["safety_backup"]))
     return 0

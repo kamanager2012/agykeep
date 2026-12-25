@@ -12,7 +12,8 @@ nothing. The boundaries below are both design constraints and the basis for seve
 | agy credentials (access/refresh token, id_token) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, account library | `0600` files; temp-file + `os.replace` writes; `0600` backups |
 | Account library (multi-account credentials) | `~/.config/agykeep/accounts.json` | `0600` file, `0700` dir, cross-process `flock` |
 | Local Web UI / API | `127.0.0.1:3799` (loopback only) | Per-process session token, `Host` allowlist, `Origin` / `Sec-Fetch-Site` checks |
-| Backups | `~/.config/agykeep/backups/` | `0700`, newest 10 kept |
+| Backups | `~/.config/agykeep/backups/` | `0700`, newest 10 kept; `--encrypt` uses AES-256-GCM + PBKDF2, default plaintext files are `0600` |
+| Pre-switch snapshots | `~/.config/agykeep/snapshots/` + `snapshot.key` | AES-256-GCM with a local random 256-bit key; `0600` files, `0700` dir, newest 30 kept |
 | Logs / audit | journald (Linux/WSL `systemd`) / `~/.config/agykeep/logs/ui.log` (macOS `launchd`) | Actions are audited; no plaintext tokens |
 
 ## Design constraints (not vulnerabilities)
@@ -20,8 +21,16 @@ nothing. The boundaries below are both design constraints and the basis for seve
 - Loopback only; non-loopback binds are rejected.
 - No forwarding, interception, or replay of agy model requests; no proxy port.
 - No binary patching, no process injection, no memory reads.
-- The account library and backups are plaintext credentials on this machine: a local user who can
+- The account library and plaintext backups are credentials on this machine: a local user who can
   read them could already read agy's own credential file.
+- Automatic snapshots use a local random snapshot key (`snapshot.key`, `0600`) under the same
+  user-permission boundary as the account library: a same-user local process that can read both the
+  key and the snapshots can decrypt them. Encrypted-backup passphrases are never stored or passed in
+  `argv`, and cannot be recovered if lost.
+- Desktop/IDE/GCP sync only modifies explicit local config files (`app_storage.json`,
+  `credential-user-scope`, jetski/oauth_creds/`google_accounts.json`, and the `gcp`/`modelProvider`
+  keys in `settings.json`); it never writes VS Code `state.vscdb`, never starts/stops the desktop
+  app, and makes no network calls.
 - Same-user local processes are outside the isolation boundary: the page embeds the session token in
   its HTML and explicitly requesting `/api/export?creds=1` can export plaintext credentials (the
   default `/api/export` returns metadata only); but a same-user process able to call the local API
@@ -36,6 +45,10 @@ nothing. The boundaries below are both design constraints and the basis for seve
 - tmux pane/session names are validated and launch arguments are `shlex.quote`d.
 - No Google API requests are made directly; quota comes from official `agy -p /usage` in an isolated HOME. Only the update check calls `api.github.com`; the local `/api` enforces the session token / Host / Origin and request-size limits; `/proc` scans are UID-scoped.
 - Cache, quota cache, `accounts.json.bak`, and live-credential backups are tightened to `0600`; `/api` supports HEAD and rejects malformed `Content-Length`.
+- Pure-stdlib AES-256-GCM and PBKDF2-HMAC-SHA256 (unit-tested against FIPS-197 / NIST vectors): envelope AAD binds format/version/alg/kdf/iter/salt, decryption verifies the authentication tag, PBKDF2 iterations are capped to 10,000–2,000,000 to prevent malicious-envelope CPU exhaustion, and an existing corrupt/wrong-length snapshot key file is never overwritten.
+- Automatic pre-switch snapshots and manual encrypted backups encrypt sensitive contents; passphrase precedence is `--passphrase-file` > `AGYKEEP_PASSPHRASE` > interactive prompt, and passphrases never touch disk, logs, or `argv`.
+- `preflight` is read-only and offline; `netcheck` only performs DNS/TCP/TLS handshakes (direct or via HTTP(S) proxy CONNECT) and local log-pattern scanning, sends no HTTP requests and no Google credentials, and masks proxy URL credentials; `use --json` does not launch agy and prints redacted fields only.
+- GCP/desktop/IDE sync never overwrites corrupt JSON; desktop sync updates whitelisted keys only when directories exist; `settings.json` changes only `gcp` and `modelProvider=gemini` and preserves other settings.
 
 ## Reporting a vulnerability
 

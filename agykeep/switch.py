@@ -13,35 +13,74 @@ from . import credentials as mod_credentials
 from . import import_am as mod_import_am
 from . import quota as mod_quota
 from . import state as mod_state
+from . import targets as mod_targets
 from . import update as mod_update
 from . import util as mod_util
+from . import vault as mod_vault
 
 
 
 # ---------------------------------------------------------------- 切换
 
+def _add_warning(target: dict, text: str) -> None:
+    prev = str(target.get("_switch_warning") or "")
+    target["_switch_warning"] = (prev + "；" + text) if prev else text
+
+
+
 def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool = True,
               verbose: bool = True, force: bool = False,
               keyring: bool = True, full_sync: bool = False, restart: bool = False,
-              conversation: str = "") -> dict:
+              conversation: str = "", targets=None, snapshot: bool = True) -> dict:
+    try:
+        target_names = mod_targets.normalize_sync_targets(targets, full_sync=full_sync)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     if sync:
         mod_credentials.capture_live(store)
     target = mod_credentials.resolve_account(store, needle)
+    # 上次切换留下的 _switch_*（警告/文件/额外同步结果）只属于上一次操作，不可残留
+    for stale_key in [k for k in target if isinstance(k, str) and k.startswith("_switch_")]:
+        target.pop(stale_key, None)
+    if target.get("disabled") and not force:
+        reason = str(target.get("disabled_reason") or "").strip()
+        raise SystemExit(
+            f"{mod_accounts.account_label(target)} 已禁用" + (f"（{reason[:120]}）" if reason else "") +
+            "\n  如仍要切换请加 --force")
+    if target.get("disabled") and force:
+        _add_warning(target, "目标账号已禁用，按 --force 强制切换")
     if target.get("ineligible_reason") and not force:
         # 不再硬拦：这个标记来自上一次配额检查，可能是过期快照（例如把 free-tier 地区限制
         # 误判成账号封禁）。与 AM 一致——是否真的可用，切换后由 agy 自己报错，用户可再切回。
         warn = ("该账号上次检查显示不可用（" + str(target["ineligible_reason"])[:160] + "），"
                 "仍按你的要求切换；若 agy 报错可切回其他账号")
-        target["_switch_warning"] = warn
+        _add_warning(target, warn)
         if verbose:
             print(mod_core.yellow("  注意: " + warn))
     if target.get("requires_reauth"):
         raise SystemExit(
             f"{mod_accounts.account_label(target)} 需要重新登录（{target.get('reauth_reason') or 'refresh_token 失效'}）\n"
             f"  修复: agykeep add  (选同一个 Google 账号重新授权)")
+    if mod_accounts.credential_scope_state(target.get("credential") or {}) is False and not force:
+        raise SystemExit(
+            f"{mod_accounts.account_label(target)} 的凭据缺少 aicode scope，agy 会要求重新登录。\n"
+            f"  请用官方 agy 重新登录该账号（agykeep add），或加 --force 强行切换")
+    if mod_accounts.credential_scope_state(target.get("credential") or {}) is False and force:
+        _add_warning(target, "目标账号凭据缺少 aicode scope，按 --force 强行切换")
     if do_refresh:
         mod_quota.ensure_fresh(store, target)
     cred = target["credential"]
+
+    # 切号前自动加密快照：包含刚刚回采的最新旧账号令牌，可一键恢复
+    snapshot_path = ""
+    snapshot_error = ""
+    if snapshot:
+        try:
+            snapshot_path = str(mod_vault.create_snapshot(store, reason="pre-switch"))
+        except Exception as exc:
+            snapshot_error = str(exc)
+            _add_warning(target, "切号前快照失败（不影响切换）: " + snapshot_error[:120])
+
     prev_id = str(store.get("active") or "")      # 供 reconcile 判断「是不是被旧会话写回」
     written = mod_accounts.write_live_credential(cred)
     store["active"] = target["id"]
@@ -52,10 +91,40 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
     notes: list[str] = []
     if keyring:
         notes.append("钥匙串 " + mod_credentials.keyring_write(cred))
-    if full_sync:
+    extra_targets: dict = {}
+    if "desktop" in target_names:
+        ds = mod_targets.sync_desktop_state(cred)
+        extra_targets["desktop"] = ds
+        if not ds.get("available"):
+            notes.append("桌面端未安装/未找到配置目录（跳过）")
+        else:
+            bits = []
+            if ds.get("storage_updated"):
+                bits.append("app_storage.json %d 个" % len(ds["storage_updated"]))
+            if ds.get("removed_scope"):
+                bits.append("清理 scope %d 个" % len(ds["removed_scope"]))
+            notes.append("桌面端状态已同步" + (("（" + "，".join(bits) + "）") if bits else ""))
+            if ds.get("errors"):
+                _add_warning(target, "桌面端同步有警告: " + ds["errors"][0][:120])
+    if "ide" in target_names:
         extra = mod_credentials.write_full_sync_files(cred)
         written_files.extend(extra)
-        notes.append(f"兼容文件 {len(extra)} 个")
+        extra_targets["ide"] = {"files": extra}
+        notes.append(f"IDE 兼容文件 {len(extra)} 个")
+    # GCP 凭据：同步 settings.json 的 gcp 块；consumer 账号只在检测到残留 gcp 块时清理
+    settings_res = mod_targets.sync_gcp_settings(cred)
+    extra_targets["settings"] = settings_res
+    if settings_res.get("action") == "set":
+        notes.append("settings.json GCP → %s (%s)" % (
+            settings_res.get("project"), settings_res.get("location")))
+    elif settings_res.get("action") == "removed":
+        notes.append("settings.json 已清理 gcp 块（consumer 账号）")
+    elif settings_res.get("action") == "cleaned":
+        notes.append("settings.json 已清理 modelProvider=gemini 残留")
+    elif settings_res.get("action") == "error":
+        _add_warning(target, "settings.json: " + str(settings_res.get("error") or "同步失败")[:120])
+    if snapshot_path:
+        notes.append("切号前快照 " + Path(snapshot_path).name)
 
     # 核对：文件凭据必须真的指向目标账号（AM 的 verify_agy_credentials 思路）
     live_now = mod_accounts.read_live_credential()
@@ -69,9 +138,7 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
             ring_verified = bool(expected) and mod_credentials.credential_refresh_token(ring) == expected
             notes.append("钥匙串 " + ("核对 ✓" if ring_verified else "核对 ✗"))
             if not ring_verified:
-                prev_warn = str(target.get("_switch_warning") or "")
-                extra = "系统钥匙串里的凭据与目标账号不一致（文件已核对通过），agy 读文件不受影响"
-                target["_switch_warning"] = (prev_warn + "；" + extra) if prev_warn else extra
+                _add_warning(target, "系统钥匙串里的凭据与目标账号不一致（文件已核对通过），agy 读文件不受影响")
 
     rr = {"killed": 0, "respawned": [], "total": 0}
     if restart:
@@ -90,8 +157,13 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
     target["_switch_keyring"] = ring_verified
     target["_switch_files"] = written_files
     target["_switch_restarted"] = rr
+    target["_switch_targets"] = target_names
+    target["_switch_extra"] = extra_targets
+    target["_switch_snapshot"] = snapshot_path
+    target["_switch_snapshot_error"] = snapshot_error
     store["last_switch"] = {"id": target["id"], "email": mod_accounts.account_email(target),
-                            "ts": int(mod_util.now()), "prev_id": prev_id}
+                            "ts": int(mod_util.now()), "prev_id": prev_id,
+                            "snapshot": snapshot_path}
     mod_update._switch_log_append(store, target, prev_id)
     mod_accounts.save_store(store)
 
@@ -121,8 +193,10 @@ def switch_to(needle: str, store: dict, *, sync: bool = True, do_refresh: bool =
 
 
 def _cred_matches_account(acct: dict, cred: dict) -> bool:
-    """这份凭据是不是属于这个账号：sub > 邮箱 > refresh_token 三级比对。"""
+    """这份凭据是不是属于这个账号：sub > 邮箱 > refresh_token 三级比对（GCP 需项目一致）。"""
     if not isinstance(acct, dict) or not isinstance(cred, dict):
+        return False
+    if mod_accounts.account_project(acct) != mod_accounts.credential_identity_project(cred):
         return False
     claims = mod_accounts.account_claims(cred)
     sub = claims.get("sub")

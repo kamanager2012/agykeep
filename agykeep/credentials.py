@@ -157,8 +157,67 @@ def keyring_read() -> dict | None:
 
 
 
+def merge_google_accounts_doc(existing, email: str) -> dict:
+    """合并 google_accounts.json：保留其他字段与切换历史，损坏时抛 ValueError。
+
+    规则（与 cc-switch 生态的缓存契约一致）：active 是目标邮箱；old 去重且不含 active，
+    旧 active 若与目标不同则追加进 old。
+    """
+    email = str(email or "").strip()
+    if not email:
+        raise ValueError("目标账号缺少邮箱")
+    if existing is None:
+        doc: dict = {}
+    elif isinstance(existing, dict):
+        doc = dict(existing)
+    else:
+        raise ValueError("google_accounts.json 顶层不是对象")
+    active = doc.get("active")
+    if active is not None and not isinstance(active, str):
+        raise ValueError("google_accounts.json active 必须是字符串或 null")
+    old_raw = doc.get("old", [])
+    if old_raw is None:
+        old_raw = []
+    if not isinstance(old_raw, list) or any(not isinstance(x, str) for x in old_raw):
+        raise ValueError("google_accounts.json old 必须是字符串数组")
+    old: list[str] = []
+    seen = {email.lower()}
+    for entry in list(old_raw) + ([active] if isinstance(active, str) and active.strip() else []):
+        item = entry.strip()
+        low = item.lower()
+        if item and low not in seen:
+            old.append(item)
+            seen.add(low)
+    doc["active"] = email
+    doc["old"] = old
+    return doc
+
+
+def write_google_accounts(email: str) -> bool:
+    """安全更新 ~/.gemini/google_accounts.json；损坏文件不覆盖，返回是否写入。"""
+    if not str(email or "").strip():
+        return False
+    existing = None
+    path = mod_state.GOOGLE_ACCOUNTS_PATH
+    if path.is_file():
+        try:
+            raw = path.read_text(encoding="utf-8")
+            existing = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            return False
+    try:
+        doc = merge_google_accounts_doc(existing, email)
+        mod_util.atomic_write(path,
+                              (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                              0o600)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+
 def write_full_sync_files(cred: dict) -> list[str]:
-    """AM 的 sync_agy_cli=true 附带的三个兼容文件（默认不写，--full-sync 才写）。"""
+    """AM 的 sync_agy_cli=true 附带的三个兼容文件（默认不写，--target ide / --full-sync 才写）。"""
     written: list[str] = []
     token = cred.get("token") or {}
     expiry = mod_util.parse_ts(token.get("expiry"))
@@ -186,12 +245,8 @@ def write_full_sync_files(cred: dict) -> list[str]:
     except OSError:
         pass
 
-    try:
-        mod_util.atomic_write(mod_state.GOOGLE_ACCOUNTS_PATH,
-                     (json.dumps({"active": email, "old": []}, ensure_ascii=False, indent=2) + "\n").encode(), 0o600)
+    if write_google_accounts(email):
         written.append(str(mod_state.GOOGLE_ACCOUNTS_PATH))
-    except OSError:
-        pass
     return written
 
 

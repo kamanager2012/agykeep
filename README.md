@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 338](https://img.shields.io/badge/tests-338%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 379](https://img.shields.io/badge/tests-379%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -21,7 +21,7 @@
 
 - **风险低**：不反代、不转发、不截获 agy 请求，只原子替换本地凭据文件（与手动换号等价）；无账号共享、无中转站。
 - **安全合规**：登录与额度都交给官方 `agy`（`agy acp --login` / `agy -p /usage`），不接触 Google 内部接口、不自建 OAuth、不自动化账号轮换；无遥测、无云端；Web UI 仅回环 + 每进程会话令牌；文件 `0600`。
-- **省事**：切号即续接对话；额度、逐请求日志、token 用量只读展示；MCP、并行实例、桌面窗口与 `380×540` 速切小窗。
+- **省事**：切号即续接对话；切号前自动加密快照 + 预检；额度、逐请求日志、token 用量只读展示；MCP、并行实例、桌面/IDE 与 GCP 项目模式同步、终端 TUI 选号、桌面窗口与 `380×540` 速切小窗。
 - **轻**：多文件 Python 包（纯标准库，无第三方运行时依赖），安装后是「一个启动器 + 一个应用目录」。
 - 非商业项目，CC BY-NC-SA 4.0，与 Google 无关联。
 
@@ -87,12 +87,14 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 
 | 能力 | 说明 |
 | --- | --- |
-| **切号 + 续接** | `use` 切号后直接 `exec agy --continue`，一个动作完成；`--restart` 可抢占旧窗口 |
+| **切号 + 续接** | `use` 切号后直接 `exec agy --continue`，一个动作完成；`--restart` 可抢占旧窗口；切号前自动回采旧 token 并做加密快照 |
 | **账号库** | 收录 / 官方 `agy acp --login` 添加 / 从 cc-switch、Antigravity-Manager 导入 / 分组标签 / 导出恢复 |
 | **额度与用量** | 官方 `agy -p /usage` 的 5 小时 + 周额度池、重置倒计时、逐请求账本与 token 用量 |
 | **账本与监控** | 逐请求日志、token 用量、成本估算、用量统计、单行状态 |
+| **多端与 GCP** | `--target desktop/ide/all` 同步桌面端状态与 IDE 兼容凭据；GCP pay-as-you-go 项目模式自动同步 `settings.json` |
+| **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断、`pick` 终端选号、`use --json` 脚本输出 |
 | **集成** | MCP 工具、并行实例、桌面客户端窗口（均不涉及自动切号） |
-| **风险与安全** | 不反代 / 不共享 / 无遥测、回环监听 + 会话令牌、备份 / 回滚、中英双语 |
+| **风险与安全** | 不反代 / 不共享 / 无遥测、回环监听 + 会话令牌、AES-256-GCM 加密快照/备份、备份 / 回滚、中英双语 |
 
 - **一键切换**：CLI（`agykeep use`）、本地 Web UI 与桌面客户端窗口（卡片 / 列表双视图）。
 - **桌面客户端**：`agykeep app` 用浏览器 `--app` 模式开独立窗口（无地址栏、任务栏图标、Alt-Tab），
@@ -116,13 +118,26 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
   pid），可只重启勾选的窗口；也能搜索历史会话，按 `agy --conversation <ID>` 在新窗口用当前账号续接，
   不用再赌 `agy -c` 会接哪一条。
 - **手动切号**：一键切到任意账号并续接对话；不提供自动轮换 / 后台盯额度切号（官方条款与 CLI 维护者明确禁止自动化账号轮换）。
+- **切号前安全网**：每次切号先回采当前旧账号的最新 token，再在写入新凭据前用本机随机密钥做 **AES-256-GCM 加密快照**
+  （`~/.config/agykeep/snapshots/`，默认保留 30 份）；`agykeep snapshots` 可列表 / 恢复 / 清理。
+  `agykeep backup --encrypt` 提供口令加密备份（PBKDF2-HMAC-SHA256 + AES-256-GCM），`restore` 自动识别明文或加密备份。
+- **多端与 GCP 项目模式**：`use --target desktop` 按 `app_storage.json` 契约同步 Antigravity 桌面端状态并清理
+  `credential-user-scope`；`--target ide` 写 jetski / oauth_creds / `google_accounts.json`（合并保留 `old` 历史）；
+  `--target all` 三者全做。GCP pay-as-you-go 账号（凭据顶层 `auth_method="gcp"` + `project_id`）会同步
+  `settings.json` 的 `gcp: {project, location}`（consumer 则清理 `gcp` 块与 `modelProvider="gemini"` 残留），
+  同一邮箱的 consumer 与不同 GCP 项目账号可并存。
+- **预检、诊断与终端体验**：`agykeep preflight [账号]` 只读预检运行会话 / 钥匙串 / 同步目标 / 凭据可写性；
+  `agykeep netcheck` 只做 DNS、TCP 与 TLS 握手和本机日志扫描，**不发 HTTP 请求、不带凭据**；
+  `agykeep pick` 是纯标准库终端 TUI 选号；`agykeep use <账号> --json` 输出脱敏 JSON 供脚本使用（不启动 agy）。
 - **单行状态**：`agykeep statusline` 可接到 agy 的 statusLine。
 - **MCP**：给 Claude Code / Codex 之类的编排器提供查号、推荐和额度查询工具；不提供切号工具（切号必须人工执行）。
 - **并行实例**：`agykeep run <账号>` + `agykeep profile` 用独立 `--gemini_dir`
   再跑一个账号，互不影响。
-- **运维**：`doctor` 自检、`backup` / `restore`（0600 tar.gz）、`/healthz`、审计日志、升级自动回滚；
-  Web UI 启动后自动检查 GitHub Releases 新版本（只提示、不自动升级），服务断连和页面脚本异常会直接提示。
-- **安全**：回环地址 + 每进程会话令牌 + Host / Origin / Sec-Fetch-Site 校验；文件 `0600`、目录 `0700`。
+- **运维**：`doctor` 自检、`backup` / `restore`（明文 `0600 tar.gz` 或 `--encrypt` 口令加密）、`snapshots` 快照管理、
+  `/healthz`、审计日志、升级自动回滚；Web UI 启动后自动检查 GitHub Releases 新版本（只提示、不自动升级），
+  服务断连和页面脚本异常会直接提示。
+- **安全**：回环地址 + 每进程会话令牌 + Host / Origin / Sec-Fetch-Site 校验；文件 `0600`、目录 `0700`；
+  快照使用本机随机 256 位密钥的 AES-256-GCM，加密备份使用 PBKDF2-HMAC-SHA256 派生密钥 + AES-256-GCM。
 - **中英双语**：Web UI 与 CLI 帮助支持中文 / English（`--lang en`）。
 
 ### 不做的事
@@ -131,6 +146,7 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **不做自动账号轮换 / 后台切号**；只提供手动一键切换。
 - 不代调 Google 内部额度 / 资格接口，不伪造 User-Agent，不自建 OAuth。
 - 不修改 agy 二进制、不注入请求路径、不做 TTFT / payload 抓取。
+- 不写 VS Code `state.vscdb` SQLite 数据库（`--target ide` 只写兼容 JSON 文件）；桌面端同步只改本地状态文件，不启动/不结束桌面进程。
 - 不上传任何数据；没有账号共享、没有中转站。
 
 ## 快速开始
@@ -189,6 +205,12 @@ agykeep use 2             # 切到第 2 个号，并在当前终端续接最近�
 | `agykeep use 2 --switch-only` | 只切号，不拉起 agy（脚本/自动化） |
 | `agykeep use 2 --restart` | 抢占：结束旧会话并在原窗口重启续接（会中断当前回合） |
 | `agykeep use 2 --verify` | 切换后跑一次 `agy models` 验证 |
+| `agykeep use 2 --target desktop --target ide` | 同步桌面端状态 / IDE 兼容文件（`--target all` 全做；`cli` 始终写入） |
+| `agykeep use 2 --switch-only --json` | 只切号并输出脱敏 JSON（不启动 agy，不含 token/凭据） |
+| `agykeep preflight [账号]` | 只读预检：禁用/scope/凭据可写/运行会话/钥匙串/同步目标（`--json`） |
+| `agykeep netcheck` | DNS/TCP/TLS 握手 + 本机日志诊断（`--no-connect` 只做本地检查；不发 HTTP 请求） |
+| `agykeep pick` | 终端 TUI 选号并切换（↑/↓ 或 j/k、Enter、q；纯标准库） |
+| `agykeep snapshots [list\|restore <文件> --force\|prune --keep N]` | 切号前加密快照列表 / 恢复 / 清理（`--json`） |
 | `agykeep conversations` | 列出本地对话（`conversation_summaries.db`） |
 | `agykeep conv [ID]` | 阅读某段对话内容 |
 | `agykeep refresh [账号]` | 通过官方 agy 跑一次 `/usage` 触发续期（不自行换 token） |
@@ -202,12 +224,31 @@ agykeep use 2             # 切到第 2 个号，并在当前终端续接最近�
 | `agykeep mcp` | MCP stdio 服务（`--print-config` 打印客户端配置） |
 | `agykeep run <账号> -- <agy 参数>` | 用独立配置目录并行跑另一个账号 |
 | `agykeep profile list\|start\|stop\|clone-config` | 管理并行实例 |
-| `agykeep backup` / `restore <tar.gz> --force` | 备份 / 恢复账号库与额度历史 |
+| `agykeep backup [--encrypt]` / `restore <备份> --force` | 备份 / 恢复账号库与额度历史（`--encrypt` 为 AES-256-GCM 口令加密，恢复自动识别） |
 | `agykeep import-am` / `import-ccswitch` | 从 AM / cc-switch 导入账号 |
 | `agykeep dedupe` / `remove` | 合并重复账号 / 删除账号 |
 | `agykeep doctor` | 全量自检 |
 
 完整参数见 `agykeep <命令> --help`，或 `agykeep --lang en --help`。
+
+### 切号安全网、多端同步与 GCP 模式
+
+- **切号前快照**：切号顺序为「回采旧 token → 加密快照 → 写新 live 凭据 → 读回核对 → 同步目标 / GCP settings」。
+  快照使用 `<CONFIG_DIR>/snapshot.key`（`0600` 随机密钥）加密为 `snapshots/YYYYmmdd-HHMMSS-pre-switch.tar.gz.enc`；
+  新切号自动保留最近 30 份，快照失败只告警不阻断切换。`agykeep snapshots restore <文件名> --force` 恢复前会自动再备份当前数据。
+- **`--target` 语义**：`cli` 始终写入；`desktop` / `ide` 是额外同步目标，可重复传入，`all` 等于三者全部；旧 `--full-sync` 仍可用，等价于追加 `ide`。
+  - 桌面端：Linux `~/.config/Antigravity` 与 `~/.config/antigravity`、macOS `~/Library/Application Support/Antigravity`、Windows `%APPDATA%/Antigravity`
+    （`AGY_DESKTOP_HOME` 可覆盖）。仅在目录存在时删除 `credential-user-scope` 并更新 `app_storage.json` 的上次登录邮箱与 GCP 标记；
+    损坏 JSON 跳过并告警。
+  - IDE：写 `jetski-standalone-oauth-token`、`oauth_creds.json` 与 `google_accounts.json`（合并保留 `old` 历史，损坏不覆盖）；不写 `state.vscdb`。
+- **GCP pay-as-you-go**：凭据 `auth_method == "gcp"` 且带 `project_id` 时视为 GCP 账号，`region` 缺省 `global`。
+  切号后自动把 `~/.gemini/antigravity-cli/settings.json` 的 `gcp` 块设为 `{project, location}`（文件不存在则创建）；
+  consumer 账号则清理 `gcp` 块；两者都会清理与当前模式冲突的 `modelProvider == "gemini"`，其余设置原样保留。
+  身份按 `(sub/email, project)` 区分，同邮箱的 consumer 与不同 GCP 项目账号可同时在账号库中。
+- **守卫与强制**：`disabled` 账号、或凭据记录了 OAuth scope 但缺少 `aicode` scope 时默认拒绝切换，加 `--force` 可强制并产生警告；
+  `requires_reauth` 仍直接拒绝；`ineligible_reason` 只警告不拦截。`preflight` 只读、不联网，可先看 `agykeep preflight <账号>`。
+- **脚本与诊断**：`use --json` 只输出脱敏结果（不启动 agy、不含 token/凭据）；`netcheck` 只做 DNS/TCP/TLS 握手与本机日志扫描，
+  不发 HTTP 请求、不带 Google 凭据；代理 URL 中的账号密码只脱敏显示。
 
 ## 切号与续接的原理
 
@@ -285,15 +326,21 @@ CLI / Web UI 里手动点击或执行 `agykeep use`。这是产品边界，不�
 | `~/.config/agykeep/quota_cache.json` | 额度缓存 |
 | `~/.config/agykeep/quota_history.jsonl` | 额度快照（用量趋势） |
 | `~/.config/agykeep/usage-cache.json` | token 账本磁盘缓存 |
-| `~/.config/agykeep/backups/` | 手动/升级备份（保留最近 10 份） |
+| `~/.config/agykeep/backups/` | 手动/升级备份（明文或口令加密，保留最近 10 份） |
+| `~/.config/agykeep/snapshots/` | 切号前自动加密快照（AES-256-GCM，保留最近 30 份） |
+| `~/.config/agykeep/snapshot.key` | 本机快照密钥（32 字节随机值，`0600`；可用 `AGYKEEP_SNAPSHOT_KEY_FILE` 覆盖） |
 | `~/.config/agykeep/profiles/` | 并行实例配置目录 |
 | `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (+ `-session`) / `antigravity-oauth-token` | agy 当前登录凭据（兼容 unified / legacy 双格式，本工具原子替换并清理冲突残留） |
+| `~/.gemini/antigravity-cli/settings.json` | agy CLI 设置；GCP 切号写入/清理 `gcp` 块并清理 `modelProvider=gemini` 残留（其余键保留，`0600`） |
+| `~/.config/Antigravity/app_storage.json`（平台路径见上） | 可选 `--target desktop` 同步的上次登录邮箱 / GCP 标记；同时清理 `credential-user-scope` |
+| `~/.gemini/google_accounts.json` | 可选 `--target ide` / `--full-sync` 同步的兼容账号活跃记录（合并保留 `old` 历史） |
 | `~/.gemini/antigravity-cli/log/cli-*.log` | 仪表盘/设置里的调用次数、账号归属与失败诊断 |
 | `~/.gemini/antigravity-cli/conversations/*.db` | 对话与 token 用量来源（只读） |
 | `~/.gemini/antigravity-cli/conversation_summaries.db` | 对话列表（只读） |
 
 可用环境变量隔离：`AGYKEEP_HOME`、`AGY_GEMINI_DIR`、`AGYKEEP_LIVE`、`AGY_LOG_DIR`、
-`AGY_CONVERSATIONS_DIR`、`AGY_CONVERSATION_DB`、`AGYKEEP_CACHE`。
+`AGY_CONVERSATIONS_DIR`、`AGY_CONVERSATION_DB`、`AGYKEEP_CACHE`、`AGY_DESKTOP_HOME`。
+加密相关：`AGYKEEP_SNAPSHOT_KEY_FILE`（覆盖快照密钥位置）、`AGYKEEP_PASSPHRASE`（加密备份口令，避免交互输入）。
 
 ## 安全模型
 
@@ -302,7 +349,10 @@ CLI / Web UI 里手动点击或执行 `agykeep use`。这是产品边界，不�
 - `Host` 白名单（防 DNS rebinding）、`Origin` 校验、`Sec-Fetch-Site` 校验（页面导航放行
   `same-site`，API 只允许 `same-origin/none`）。
 - 凭据文件 `0600`、配置与备份目录 `0700`；写入走临时文件 + `os.replace`；跨进程 `flock`。
-- 切换前备份、切换后读回核对；升级失败自动回滚；备份可恢复。
+- 切换前备份（明文安全备份 + AES-256-GCM 加密快照）、切换后读回核对；升级失败自动回滚；备份可恢复。
+- 加密：自动快照用本机随机 256 位密钥 + AES-256-GCM；`backup --encrypt` 用 PBKDF2-HMAC-SHA256（210,000 次迭代，上限 2,000,000）派生密钥 + AES-256-GCM，信封头字段由 AAD 认证；口令不落盘、不进 argv；已有密钥文件损坏时拒绝覆盖。
+- 只读预检与诊断：`preflight` 不联网、不改账号库；`netcheck` 只做 DNS/TCP/TLS 握手与本机日志扫描，不发 HTTP 请求、不带 Google 凭据，代理凭据脱敏输出。
+- GCP/桌面/IDE 同步只写本地配置：`settings.json` 只改 `gcp` / `modelProvider=gemini`，损坏文件不覆盖；不写 `state.vscdb`，不启动/不结束桌面进程。
 - 无遥测、无代理端口、不修改 agy 二进制；`--lang` / 设置只影响本机。
 
 安全策略与漏洞报告见 [SECURITY.md](SECURITY.md)（[English](SECURITY.en.md)）。
@@ -314,6 +364,8 @@ CLI / Web UI 里手动点击或执行 `agykeep use`。这是产品边界，不�
   单份会话文件解析失败时会跳过并计数（请求日志顶部提示、`doctor` 里的用量解析失败数），不会拖垮整页。
 - 系统钥匙串支持 macOS `security -i` 与 Linux `secret-tool`（均通过 stdin 传入，不暴露在 `argv`），可用 `AGYCRED=none` 关闭；WSL 下钥匙串不可用，agy 本身也会回退到文件凭据，不影响切号。
 - 已开着的 agy 进程不会热更新账号；需要即时生效请用 `--restart`。
+- `--target ide` 只写兼容 JSON 文件（jetski / oauth_creds / google_accounts），不修改 VS Code `state.vscdb`；`--target desktop` 只更新本地状态文件，不会重启 Antigravity 桌面应用。
+- 快照密钥与账号库在同一用户权限内：能读 `snapshot.key` 与 `snapshots/` 的本机同用户进程也能解密快照（与明文账号库同一威胁模型）。
 - Windows 需通过 WSL 使用（桌面启动器依赖 WSL 环境）。
 
 ## 排错
@@ -322,6 +374,10 @@ CLI / Web UI 里手动点击或执行 `agykeep use`。这是产品边界，不�
 | --- | --- |
 | `agykeep: command not found` | `~/.local/bin` 是否在 `PATH`；重跑 `./install.sh` |
 | 切号后新会话还是旧账号 | `agykeep list` 看「文件被改成 X」；`--restart` 抢占 |
+| 切号被拒绝 | `agykeep preflight <账号>` 看是否被禁用 / 缺少 `aicode` scope / 需重新登录；确认后可 `--force` 强制（需重登仍须重新授权） |
+| 网络/地区/代理报错 | `agykeep netcheck` 看代理 TCP、DNS、Google 端点 TLS 握手与本机日志里的 `UNSUPPORTED_LOCATION` / 429 / stream idle timeout |
+| 切错了想回到上一个账号 | `agykeep snapshots` 看切号前快照，`agykeep snapshots restore <文件名> --force`（恢复前自动再备份） |
+| 加密备份忘记口令 / 找不到快照密钥 | 口令不保存无法找回；快照密钥在 `~/.config/agykeep/snapshot.key`（缺失时无法解密历史快照） |
 | 额度一直「未知」 | 点 Web UI 的刷新，或跑 `agykeep quota`；它会调用官方 `agy -p /usage`。仍失败时用 `agykeep refresh` 让官方 agy 续期 |
 | Web UI 打不开 / 401 | 服务是否在跑、端口是否 3799；重启后令牌失效需刷新页面 |
 | 请求日志为空 | `AGY_CONVERSATIONS_DIR` 是否正确；`<根>/brain/<会话>/.system_generated/logs/transcript_full.jsonl` 是否存在 |
@@ -377,7 +433,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（327 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（379 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。
@@ -395,7 +451,7 @@ AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（327
 | [SECURITY.md](SECURITY.md) · [SECURITY.en.md](SECURITY.en.md) | 安全模型与漏洞报告（中文 / English） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本历史 |
 | [docs/](docs/README.md) | 设计、审计与截图索引 |
-| [docs/design/](docs/design/) | 历史设计记录：凭据、早期接口研究、竞品对比（含已移除能力） |
+| [docs/design/](docs/design/) | 设计记录：凭据、早期接口研究、竞品对比（含已移除能力）、v1.6.0 竞品借鉴设计 |
 | [tools/](tools/) | 演示数据与截图生成工具 |
 | [docs/audit/](docs/audit/) | 生产级审计报告 |
 | [NOTICE.md](NOTICE.md) | 第三方来源与许可边界 |

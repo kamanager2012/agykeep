@@ -165,6 +165,8 @@ const EN_TEXT = {
   '同步写入系统钥匙串': 'Sync to system keyring',
   '与 Antigravity-Manager 行为一致；WSL 下 agy 读文件，写钥匙串无副作用': 'Matches Antigravity-Manager; agy reads files under WSL, so keyring writes have no effect',
   '同时写 IDE / 语言服务兼容凭据': 'Write IDE/language-service compatible credentials',
+  '同时同步 Antigravity 桌面端状态': 'Sync Antigravity desktop state',
+  '更新 app_storage.json 的上次登录邮箱并清理 credential-user-scope（未安装时自动跳过）': 'Update last-login email in app_storage.json and clear credential-user-scope (skipped when Desktop is not installed)',
   '切换后自动结束旧 agy 会话': 'End old agy sessions after switching',
   '让新账号立刻生效（会中断正在跑的会话）': 'Make the new account effective immediately (interrupts running sessions)',
   '手动切号': 'Manual switching',

@@ -23,8 +23,9 @@ class ReconcileTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="agykeep-reconcile-"))
         self.saved = {}
-        for name in ("STORE_PATH", "LOCK_PATH", "LIVE_TOKEN", "BACKUP_DIR"):
+        for name in ("CONFIG_DIR", "STORE_PATH", "LOCK_PATH", "LIVE_TOKEN", "BACKUP_DIR"):
             self.saved[name] = getattr(agy, name)
+        agy.CONFIG_DIR = self.tmp / "config"
         agy.STORE_PATH = self.tmp / "accounts.json"
         agy.LOCK_PATH = self.tmp / "lock"
         agy.LIVE_TOKEN = self.tmp / "live.json"

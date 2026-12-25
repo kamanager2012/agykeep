@@ -17,7 +17,7 @@ import time
 
 from pathlib import Path
 
-VERSION = "1.5.3"
+VERSION = "1.6.0"
 
 STARTED_AT = time.time()
 
@@ -154,6 +154,65 @@ CLI_EN = {
     "连续自动切换上限（默认读取设置）": "Consecutive auto-switch limit (from settings by default)",
     "命中时先强制刷新额度再选号": "Force a quota refresh before picking on a match",
     "只打印打算切到谁，不动凭据": "Print the target without changing credentials", "只扫一轮就退出": "Scan once and exit",
+    "切号前预检：账号 / 凭据可写 / 运行会话 / 钥匙串 / 同步目标":
+        "Preflight: account / writable credentials / running sessions / keyring / sync targets",
+    "网络/代理/地区诊断（DNS/TCP/TLS + 本机日志扫描；不发 HTTP 请求、不带凭据）":
+        "Network/proxy/region diagnostics (DNS/TCP/TLS + local log scan; no HTTP requests, no credentials)",
+    "终端 TUI 选号并切换（↑/↓ 或 j/k 选择，Enter 切换）":
+        "Terminal TUI account picker (↑/↓ or j/k to move, Enter to switch)",
+    "切号前自动加密快照：列表 / 恢复 / 清理": "Encrypted pre-switch snapshots: list / restore / prune",
+    "备份账号库/额度历史（0600 tar.gz；--encrypt 为 AES-256-GCM 加密）":
+        "Back up account store/quota history (0600 tar.gz; --encrypt uses AES-256-GCM)",
+    "从备份恢复数据（自动识别加密备份；会覆盖，须 --force）":
+        "Restore data from backup (auto-detects encrypted backups; overwrites, requires --force)",
+    "从文件读取备份口令（权限自管，首行/全文）": "Read backup passphrase from a file (first line / whole file)",
+    "加密备份的口令文件": "Passphrase file for the encrypted backup",
+    "用口令加密备份（口令来自 AGYKEEP_PASSPHRASE 或终端输入）":
+        "Encrypt the backup with a passphrase (from AGYKEEP_PASSPHRASE or terminal prompt)",
+    "backup / snapshots 生成的文件": "File produced by backup / snapshots",
+    "操作（默认 list）": "Action (default: list)",
+    "快照文件名（restore 用）": "Snapshot file name (for restore)",
+    "确认用快照覆盖当前账号库（会先自动备份）":
+        "Confirm overwriting the account store with the snapshot (current data is backed up first)",
+    "prune 保留最近几份（默认 30）": "Number of recent snapshots to keep for prune (default 30)",
+    "输出 JSON（list 用）": "Output JSON (for list)",
+    "要预检的账号（不写只检查环境）": "Account to preflight (omit to check the environment only)",
+    "按切换到时会使用 --restart 预检": "Preflight as if --restart would be used",
+    "按切换到时会使用 --no-sync 预检": "Preflight as if --no-sync would be used",
+    "按切换到时会使用 --no-keyring 预检": "Preflight as if --no-keyring would be used",
+    "额外同步目标（可重复）": "Additional sync target (repeatable)",
+    "额外同步目标（可重复）：cli / desktop / ide / all；cli 始终写入":
+        "Additional sync targets (repeatable): cli / desktop / ide / all; cli is always written",
+    "按使用 IDE 兼容文件同步预检": "Preflight as if IDE-compatible files would be synced",
+    "单次探测超时秒（默认 6）": "Timeout per probe in seconds (default 6)",
+    "只做本地环境/DNS/日志检查，不做 TLS 握手": "Only check local environment/DNS/logs; skip TLS handshakes",
+    "切换后抢占式重启运行中的 agy 会话": "Preemptively restart running agy sessions after switching",
+    "同时写 IDE 兼容凭据": "Also write IDE-compatible credentials",
+    "切完在当前终端续接最近对话": "Resume the latest conversation in the current terminal after switching",
+    "切完续接指定对话": "Resume the specified conversation after switching",
+    "只切账号，不启动 agy": "Switch only; do not start agy",
+    "同时用官方 agy -p /usage 验证额度查询": "Also verify quota lookup via official agy -p /usage",
+    "导入时顺带用官方 agy -p /usage 续期已过期凭据（默认跳过，建议导入后运行 agykeep quota 一次完成）":
+        "Refresh expired credentials via official agy -p /usage during import (skipped by default; run `agykeep quota` once after import instead)",
+    "输出 JSON（不启动 agy，凭据/token 不输出）":
+        "Output JSON (does not launch agy or print credentials/tokens)",
+    "兼容旧参数（不再需要；续期交给官方 agy）":
+        "Legacy flag (no longer needed; refresh is delegated to official agy)",
+    "兼容旧参数（资格预检已移除）": "Legacy flag (eligibility precheck removed)",
+    "即使账号被禁用或缺少 aicode scope 也强制切换":
+        "Force switching even if the account is disabled or missing the aicode scope",
+    "界面语言 / Interface language": "Interface language",
+    "MCP stdio 服务：给 Claude Code / Codex 之类编排器查号、看额度（不切号）":
+        "MCP stdio server for orchestrators like Claude Code / Codex to inspect accounts and quotas (no switching)",
+    "模型级额度（已停用：官方不再提供）": "Model-level quota (retired: no longer provided by Google)",
+    "用官方 agy 登录添加账号（agy acp --login）": "Add an account via official agy login (agy acp --login)",
+    "用官方 agy 续期（隔离运行 agy -p /usage）": "Refresh via official agy (runs agy -p /usage in isolation)",
+    "盯 agy 日志：只提示额度耗尽，不自动切号":
+        "Watch agy logs: notify on quota exhaustion only, never switch automatically",
+    "自检：账号库 / 实时凭据 / 官方 agy 可用性 / 环境":
+        "Self-check: account store / live credentials / official agy availability / environment",
+    "示例:\n  agykeep import              # 收录 agy 当前登录的账号\n  agykeep add                 # 用官方 agy acp --login 添加第二个账号\n  agykeep list                # 看账号 + 额度\n  agykeep use 2               # 一键切到第 2 个\n  agykeep serve --open        # 打开一键切换界面":
+        "Examples:\n  agykeep import              # capture the current agy login\n  agykeep add                 # add another account via official agy acp --login\n  agykeep list                # list accounts + quotas\n  agykeep use 2               # switch to account #2\n  agykeep serve --open        # open the switcher UI",
     "版本": "Version"
 }
 
@@ -254,8 +313,8 @@ ACCOUNT_EXPORT_FIELDS = (
     "email", "name", "picture", "sub", "custom_label", "tags", "group", "sort_order",
     "priority", "priority_gemini", "priority_claude", "disabled", "disabled_reason",
     "created_at", "authenticated_at", "last_switched_at", "last_refreshed_at",
-    "last_quota_at", "last_synced_at", "plan", "project_id", "imported_from",
-    "switch_meta", "requires_reauth", "reauth_reason",
+    "last_quota_at", "last_synced_at", "plan", "project_id", "auth_method", "region",
+    "imported_from", "switch_meta", "requires_reauth", "reauth_reason",
 )
 
 GEMINI_DIR = LIVE_TOKEN.parent.parent
@@ -424,8 +483,8 @@ _SNAP_LOCK = threading.Lock()
 _LAST_SNAP: dict[str, float] = {}
 
 DEFAULT_SETTINGS = {
-    "keyring": True, "full_sync": False, "restart_after_switch": False,
-    "notify": True, "language": "zh",
+    "keyring": True, "full_sync": False, "desktop_sync": False,
+    "restart_after_switch": False, "notify": True, "language": "zh",
 }
 
 SCORE_BUCKETS_GEMINI = ("gemini-5h", "gemini-weekly")
@@ -434,6 +493,7 @@ SCORE_BUCKETS_CLAUDE = ("3p-5h", "3p-weekly")
 
 _SETTING_LABELS_ZH = {
     "keyring": "同步写入系统钥匙串", "full_sync": "同时写 IDE 兼容凭据",
+    "desktop_sync": "同时同步 Antigravity 桌面端状态",
     "restart_after_switch": "切换后自动结束旧会话", "notify": "系统通知",
     "language": "界面语言",
 }

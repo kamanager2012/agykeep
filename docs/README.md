@@ -50,6 +50,7 @@ The documentation is split into usage, design, and audit layers. The main user-f
 | [am-binary-rea.md](design/am-binary-rea.md) | agy 二进制取证（OAuth 客户端、接口形状） |
 | [compare-am.md](design/compare-am.md) | 与 AM 的逐项对比 |
 | [competitors.md](design/competitors.md) | 竞品与反代方案分析（明确不采用） |
+| [v1.6.0-competitor-adoption.md](design/v1.6.0-competitor-adoption.md) | v1.6.0 竞品借鉴落地：加密快照/备份、多端与 GCP 同步、预检、网络诊断、TUI/JSON |
 | [tokdash-port.md](design/tokdash-port.md) | TokDash 额度/用量模型移植说明 |
 | [archive/](archive/) | 旧版 README 等历史材料 |
 

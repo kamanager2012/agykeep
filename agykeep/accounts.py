@@ -1,6 +1,7 @@
 """账号库：加载/保存/事务/备份/导入导出。"""
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from . import conversations as mod_conversations
 from . import quota_stats as mod_quota_stats
 from . import state as mod_state
 from . import util as mod_util
+from . import vault as mod_vault
 
 
 
@@ -223,9 +225,9 @@ def secure_paths() -> None:
 
 
 def _prune_backup_archives(keep: int = 10) -> None:
-    """只留最近 N 个 tar.gz 数据备份，避免 backups/ 无限增长。"""
+    """只留最近 N 个数据备份（明文 tar.gz 与加密 .tar.gz.enc），避免 backups/ 无限增长。"""
     try:
-        files = [p for p in mod_state.BACKUP_DIR.glob("*.tar.gz") if p.is_file()]
+        files = [p for p in mod_state.BACKUP_DIR.glob("*.tar.gz*") if p.is_file()]
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         return
@@ -237,40 +239,79 @@ def _prune_backup_archives(keep: int = 10) -> None:
 
 
 
-def backup_config(out_path: str = "") -> Path:
-    """备份账号库/登录流程/额度历史为 0600 tar.gz（恢复用）。"""
-    mod_state.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    out = Path(out_path).expanduser() if out_path else mod_state.BACKUP_DIR / f"agykeep-{stamp}.tar.gz"
-    out.parent.mkdir(parents=True, exist_ok=True)
+def _tar_backup_bytes() -> bytes:
     targets = [p for p in (mod_state.STORE_PATH, mod_state.LOGIN_FLOWS_PATH, mod_state.QUOTA_HISTORY_PATH) if p.exists()]
     if not targets:
         raise SystemExit("没有可备份的数据（账号库为空）")
-    with tarfile.open(out, "w:gz") as tar:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for path in targets:
             tar.add(str(path), arcname=path.name)
-    os.chmod(out, 0o600)
+    return buf.getvalue()
+
+
+
+def backup_config(out_path: str = "", *, encrypt: bool = False,
+                  passphrase: str | None = None,
+                  passphrase_file: str | None = None) -> Path:
+    """备份账号库/登录流程/额度历史为 0600 文件（恢复用）。
+
+    默认是兼容旧版的明文 tar.gz；传 ``encrypt=True``（或提供口令/口令文件）时
+    在内存里加密成 AES-256-GCM 信封（``*.tar.gz.enc``），明文不会落盘。
+    """
+    mod_state.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    do_encrypt = bool(encrypt or passphrase or passphrase_file)
+    default_name = f"agykeep-{stamp}.tar.gz.enc" if do_encrypt else f"agykeep-{stamp}.tar.gz"
+    out = Path(out_path).expanduser() if out_path else mod_state.BACKUP_DIR / default_name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload = _tar_backup_bytes()
+    if do_encrypt:
+        try:
+            pw = mod_vault.resolve_passphrase(passphrase, passphrase_file, prompt=True)
+            payload = mod_vault.encrypt_with_passphrase(payload, pw)
+        except mod_vault.VaultError as exc:
+            raise SystemExit(str(exc))
+    mod_util.atomic_write(out, payload, 0o600)
     _prune_backup_archives()
     return out
 
 
 
-def restore_config(archive: str, *, force: bool = False) -> dict:
-    """从 tar.gz 恢复数据；只接受白名单文件名，恢复前自动备份当前数据。"""
+def restore_config(archive: str, *, force: bool = False,
+                   passphrase: str | None = None,
+                   passphrase_file: str | None = None) -> dict:
+    """从 tar.gz / 加密信封恢复数据；只接受白名单文件名，恢复前自动备份当前数据。"""
     global _STORE_CACHE, _STORE_MTIME_NS
     src = Path(archive).expanduser()
     if not src.exists():
         raise SystemExit(f"备份文件不存在: {src}")
+    try:
+        raw = src.read_bytes()
+    except OSError as exc:
+        raise SystemExit(f"读不了备份文件 {src}: {exc}")
+    encrypted = mod_vault.is_encrypted_blob(raw)
+    tar_bytes = raw
+    if encrypted:
+        try:
+            tar_bytes = mod_vault.decrypt_blob(
+                raw, passphrase=passphrase, passphrase_file=passphrase_file,
+                prompt=os.isatty(0))
+        except mod_vault.VaultError as exc:
+            raise SystemExit(str(exc))
     allowed = {mod_state.STORE_PATH.name, mod_state.LOGIN_FLOWS_PATH.name, mod_state.QUOTA_HISTORY_PATH.name}
-    with tarfile.open(src, "r:gz") as tar:
-        members = tar.getmembers()
-        bad = [m.name for m in members if m.name not in allowed or not m.isfile()]
-        if bad:
-            raise SystemExit("备份内容异常（只接受 agykeep 数据文件）: " + ", ".join(bad[:5]))
-        payloads = {}
-        for member in members:
-            fh = tar.extractfile(member)
-            payloads[member.name] = fh.read() if fh else b""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tar:
+            members = tar.getmembers()
+            bad = [m.name for m in members if m.name not in allowed or not m.isfile()]
+            if bad:
+                raise SystemExit("备份内容异常（只接受 agykeep 数据文件）: " + ", ".join(bad[:5]))
+            payloads = {}
+            for member in members:
+                fh = tar.extractfile(member)
+                payloads[member.name] = fh.read() if fh else b""
+    except tarfile.TarError as exc:
+        raise SystemExit(f"备份文件不是有效的 tar 归档: {exc}")
     if mod_state.STORE_PATH.name not in payloads:
         raise SystemExit("备份里没有 accounts.json，拒绝恢复")
     try:
@@ -289,7 +330,8 @@ def restore_config(archive: str, *, force: bool = False) -> dict:
         mod_util.atomic_write(mod_state.CONFIG_DIR / name, data, 0o600)
     mod_state._STORE_CACHE = None
     mod_state._STORE_MTIME_NS = -1
-    return {"ok": True, "restored": sorted(payloads), "safety_backup": str(safety)}
+    return {"ok": True, "restored": sorted(payloads), "safety_backup": str(safety),
+            "encrypted": encrypted}
 
 
 
@@ -318,13 +360,104 @@ def account_email(acct: dict) -> str:
 
 
 def account_label(acct: dict) -> str:
-    return account_email(acct) or acct.get("name") or acct.get("id", "")[:10]
+    base = account_email(acct) or acct.get("name") or acct.get("id", "")[:10]
+    project = account_project(acct)
+    if project and project.lower() not in base.lower():
+        return f"{base} · GCP {project}"
+    return base
 
 
 
 def account_expiry(acct: dict) -> float | None:
     tok = (acct.get("credential") or {}).get("token") or {}
     return mod_util.parse_ts(tok.get("expiry")) or mod_util.parse_ts(tok.get("expiry_time"))
+
+
+
+def credential_project(cred: dict | None) -> str:
+    """凭据顶层的 GCP 项目 ID。
+
+    只认顶层 project_id（与 agy / agysw 凭据结构一致）；token.project_id 是
+    Antigravity-Manager 等工具给 consumer token 附带的配额项目，不代表 GCP 模式。
+    """
+    if not isinstance(cred, dict):
+        return ""
+    return str(cred.get("project_id") or cred.get("projectId") or "").strip()
+
+
+
+def credential_auth_method(cred: dict | None) -> str:
+    """凭据声明的认证方式；与 agy/agysw 一致，缺省是 consumer，不凭 project_id 猜 GCP。"""
+    cred = cred if isinstance(cred, dict) else {}
+    return str(cred.get("auth_method") or "").strip().lower() or "consumer"
+
+
+
+def credential_region(cred: dict | None) -> str:
+    cred = cred if isinstance(cred, dict) else {}
+    return str(cred.get("region") or "").strip().lower()
+
+
+
+def credential_is_gcp(cred: dict | None) -> bool:
+    return credential_auth_method(cred) == "gcp"
+
+
+
+def credential_identity_project(cred: dict | None) -> str:
+    """用于账号身份去重的 GCP 项目；consumer 账号恒为空（忽略残留 project 元数据）。"""
+    return credential_project(cred) if credential_is_gcp(cred) else ""
+
+
+AICODE_SCOPE = "https://www.googleapis.com/auth/aicode"
+
+
+def credential_scopes(cred: dict | None) -> str:
+    """凭据里记录的 OAuth 授权 scope（可能来自 cc-switch / AM 导入；官方 agy 不写）。"""
+    cred = cred if isinstance(cred, dict) else {}
+    tok = cred.get("token") if isinstance(cred.get("token"), dict) else {}
+    for obj in (cred, tok):
+        for key in ("granted_scopes", "scopes", "scope"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+            if isinstance(val, list):
+                items = [str(x).strip() for x in val if isinstance(x, str) and x.strip()]
+                if items:
+                    return " ".join(items)
+    return ""
+
+
+def credential_scope_state(cred: dict | None) -> bool | None:
+    """是否记录了 aicode scope：True / False / None（未记录，无法离线判断）。"""
+    raw = credential_scopes(cred)
+    if not raw:
+        return None
+    for item in raw.split():
+        token = item.strip().rstrip("/").lower()
+        if token == AICODE_SCOPE.lower() or token.endswith("/aicode"):
+            return True
+    return False
+
+
+
+def account_project(acct: dict | None) -> str:
+    """账号库条目对应的 GCP 项目：只看凭据或显式 auth_method=gcp。
+
+    历史账号库里 ``project_id`` 也用于展示 Antigravity 配额里的项目（consumer
+    账号同样可能有该字段），因此不能仅凭顶层 project_id 判定 GCP 身份。
+    """
+    acct = acct if isinstance(acct, dict) else {}
+    cred = acct.get("credential") or {}
+    meta_is_gcp = str(acct.get("auth_method") or "").strip().lower() == "gcp"
+    if credential_is_gcp(cred):
+        return credential_project(cred) or (str(acct.get("project_id") or "").strip() if meta_is_gcp else "")
+    if str(cred.get("auth_method") or "").strip().lower() == "consumer":
+        # 显式 consumer 凭据：忽略历史残留的 project_id/auth_method 元数据
+        return ""
+    if meta_is_gcp:
+        return str(acct.get("project_id") or "").strip()
+    return ""
 
 
 
@@ -339,33 +472,52 @@ def merge_credential(acct: dict, cred: dict) -> None:
         acct.setdefault("name", claims["name"])
     if claims.get("picture"):
         acct.setdefault("picture", claims["picture"])
+    project = credential_project(cred)
+    if credential_is_gcp(cred):
+        acct["auth_method"] = "gcp"
+        if project:
+            acct["project_id"] = project
+        else:
+            acct.pop("project_id", None)
+        acct["region"] = credential_region(cred) or "global"
+    elif str(cred.get("auth_method") or "").strip().lower() == "consumer":
+        # 只有显式 consumer 凭据才清理旧的 GCP 状态；无 auth_method 的旧凭据/导入
+        # 数据保留历史 project_id 元数据（只用于展示，不当作 GCP 身份）。
+        if str(acct.get("auth_method") or "").lower() == "gcp":
+            acct.pop("project_id", None)
+        acct.pop("auth_method", None)
+        acct.pop("region", None)
     if not acct.get("authenticated_at"):
         acct["authenticated_at"] = int(mod_util.now())
 
 
 
 def find_account(store: dict, cred: dict) -> tuple[str | None, dict | None]:
-    """按 sub 优先、其次邮箱，找到账号库里对应的条目。"""
+    """按 sub 优先、其次邮箱找到账号；GCP 项目账号与同邮箱 consumer 账号互不覆盖。"""
     claims = account_claims(cred)
     sub = claims.get("sub")
     email = (claims.get("email") or "").lower()
+    project = credential_identity_project(cred)
     if sub:
         for aid, acct in store["accounts"].items():
-            if acct.get("sub") == sub:
+            if acct.get("sub") == sub and account_project(acct) == project:
                 return aid, acct
     if email:
         for aid, acct in store["accounts"].items():
-            if (account_email(acct) or "").lower() == email:
+            if (account_email(acct) or "").lower() == email and account_project(acct) == project:
                 return aid, acct
     return None, None
 
 
 
 def dedupe_store(store: dict) -> list[tuple[str, str]]:
-    """同一个 Google 账号（sub 或邮箱相同）只留一条，保留令牌最新、信息最全的那条。"""
+    """同一个 Google 账号（sub 或邮箱 + GCP 项目）只留一条，保留令牌最新、信息最全的那条。"""
     groups: dict[str, list[str]] = {}
     for aid, acct in list(store["accounts"].items()):
         key = (account_email(acct) or acct.get("sub") or "").strip().lower() or aid
+        project = account_project(acct)
+        if project:
+            key += "|gcp:" + project.lower()
         groups.setdefault(key, []).append(aid)
 
     def score(aid: str):
@@ -408,6 +560,10 @@ def _same_live_state(acct: dict, cred: dict) -> bool:
         return False
     if (old.get("auth_method") or "") != (cred.get("auth_method") or ""):
         return False
+    if account_project(acct) != credential_identity_project(cred):
+        return False
+    if credential_region(old) != credential_region(cred):
+        return False
     old_tok = old.get("token") or {}
     new_tok = cred.get("token") or {}
     for key in ("access_token", "refresh_token", "expiry", "expiry_time", "token_type"):
@@ -441,12 +597,15 @@ def upsert_live(store: dict, cred: dict, touch_active: bool = True) -> str:
         return aid
     created = acct is None
     if acct is None:
+        project = credential_identity_project(cred)
         if sub:
             aid = sub
         elif email:
             aid = "email:" + email
         else:
             aid = "cred:" + mod_util.short_id(json.dumps(cred.get("token", {}), sort_keys=True))
+        if project:
+            aid = aid + ":gcp:" + project
         if not _valid_account_id(aid):
             aid = _fallback_account_id(aid, {"credential": cred})
         aid = _unique_account_id(set(store["accounts"]), aid)
@@ -630,27 +789,39 @@ def _import_identity(item: dict) -> dict:
         raise ValueError("账号 sub 与凭据身份不一致")
     if cred_email and file_email and cred_email != file_email:
         raise ValueError("账号邮箱与凭据身份不一致")
+    cred_project = credential_identity_project(cred) if has_cred else ""
+    file_is_gcp = str(item.get("auth_method") or "").strip().lower() == "gcp"
+    file_project = str(item.get("project_id") or "").strip() if file_is_gcp else ""
+    if cred_project and file_project and cred_project != file_project:
+        raise ValueError("账号 project_id 与凭据身份不一致")
+    project = cred_project or file_project
     raw_aid = item.get("id")
     if raw_aid is not None and not isinstance(raw_aid, str):
         raise ValueError("账号 id 必须是字符串")
     sub = cred_sub or file_sub
     email = cred_email or file_email
-    aid = str(raw_aid or "").strip() or sub or ("email:" + email if email else "")
+    explicit_aid = str(raw_aid or "").strip()
+    aid = explicit_aid or sub or ("email:" + email if email else "")
+    if not explicit_aid and aid and project and ":gcp:" not in aid:
+        aid = aid + ":gcp:" + project
     if aid and not _valid_account_id(aid):
         raise ValueError("账号 id 含有不安全字符（引号、反斜杠、尖括号或控制字符）")
     return {"cred": cred, "has_cred": has_cred, "cred_sub": cred_sub,
-            "cred_email": cred_email, "sub": sub, "email": email, "aid": aid,
+            "cred_email": cred_email, "sub": sub, "email": email,
+            "project": project, "aid": aid,
             "label": file_email or str(raw_aid or "") or "未知账号"}
 
 
 
-def _find_account_identity(accounts: dict, sub: str, email: str):
+def _find_account_identity(accounts: dict, sub: str, email: str, project: str = ""):
+    want_project = str(project or "").strip()
     for aid, acct in accounts.items():
-        if sub and acct.get("sub") == sub:
+        if sub and acct.get("sub") == sub and account_project(acct) == want_project:
             return aid, acct
     if email:
         for aid, acct in accounts.items():
-            if (account_email(acct) or "").strip().lower() == email:
+            if ((account_email(acct) or "").strip().lower() == email
+                    and account_project(acct) == want_project):
                 return aid, acct
     return None, None
 
@@ -658,7 +829,8 @@ def _find_account_identity(accounts: dict, sub: str, email: str):
 
 def _import_account_match(store: dict, ident: dict):
     accounts = store.get("accounts") or {}
-    aid, acct = _find_account_identity(accounts, ident["cred_sub"], ident["cred_email"])
+    project = ident.get("project") or ""
+    aid, acct = _find_account_identity(accounts, ident["cred_sub"], ident["cred_email"], project)
     if acct is not None:
         if ident["aid"] and ident["aid"] != aid and ident["aid"] in accounts:
             raise ValueError("账号 ID 与凭据身份冲突")
@@ -667,7 +839,7 @@ def _import_account_match(store: dict, ident: dict):
         if ident["aid"] and ident["aid"] in accounts:
             raise ValueError("账号 ID 已被其他凭据身份使用")
         return None, None
-    aid, acct = _find_account_identity(accounts, ident["sub"], ident["email"])
+    aid, acct = _find_account_identity(accounts, ident["sub"], ident["email"], project)
     if acct is not None:
         return aid, acct
     if ident["aid"] in accounts:
@@ -701,6 +873,8 @@ def import_store_payload(store: dict, payload: dict, *, mode: str = "merge",
         if ident["aid"]:
             key = ("sub:" + ident["sub"] if ident["sub"] else
                    "email:" + ident["email"] if ident["email"] else "id:" + ident["aid"])
+            if ident.get("project"):
+                key += "|gcp:" + str(ident["project"]).lower()
             if key in seen:
                 raise ValueError("导入文件包含重复账号身份")
             seen.add(key)
@@ -743,6 +917,10 @@ def import_store_payload(store: dict, payload: dict, *, mode: str = "merge",
             acct["email"] = ident["email"]
         if ident["sub"]:
             acct["sub"] = ident["sub"]
+        if ident["has_cred"]:
+            # 凭据是身份事实来源：重新合并一次，避免导出文件里不一致的顶层字段
+            # （auth_method / project_id / region）覆盖凭据声明。
+            merge_credential(acct, ident["cred"])
     if mode == "replace":
         if len(target["accounts"]) != len(items):
             raise ValueError("完整覆盖文件账号身份不完整，已拒绝部分覆盖")

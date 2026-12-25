@@ -45,6 +45,7 @@ function renderSettings() {
         '<span class="sub-inline">修改立即生效，无需保存</span></div>' +
         row('同步写入系统钥匙串', '与 Antigravity-Manager 行为一致（macOS Keychain / Linux 钥匙串；WSL 下 agy 读文件）', toggle('keyring', '同步写入系统钥匙串')) +
         row('同时写 IDE / 语言服务兼容凭据', 'jetski-standalone / oauth_creds.json / google_accounts.json', toggle('full_sync', '同时写 IDE / 语言服务兼容凭据')) +
+        row('同时同步 Antigravity 桌面端状态', '更新 app_storage.json 的上次登录邮箱并清理 credential-user-scope（未安装时自动跳过）', toggle('desktop_sync', '同时同步 Antigravity 桌面端状态')) +
         row('切换后自动结束旧 agy 会话', '让新账号立刻生效（会中断正在跑的会话）', toggle('restart_after_switch', '切换后自动结束旧 agy 会话')) +
         row('自动切号 / 账号轮换', '官方 Antigravity Terms 与 CLI 维护者明确禁止自动化账号轮换；agykeep 已移除该能力，请用账号卡片手动切换', '<span class="muted">不提供</span>') +
       '</div>' +

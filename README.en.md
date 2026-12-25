@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 338](https://img.shields.io/badge/tests-338%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 379](https://img.shields.io/badge/tests-379%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -27,8 +27,9 @@ read-only.
 - **Compliant by design** — login and quota are delegated to the official `agy` (`agy acp --login` /
   `agy -p /usage`); no Google-internal endpoints, no self-built OAuth, no automated account rotation;
   no telemetry, no cloud; the Web UI is loopback-only with a per-process session token; files are `0600`.
-- **Convenient** — switching resumes the conversation; quota, per-request logs and token usage are
-  shown read-only; MCP, parallel profiles, desktop window, and `380×540` mini switcher.
+- **Convenient** — switching resumes the conversation; encrypted pre-switch snapshots and preflight;
+  quota, per-request logs and token usage are shown read-only; MCP, parallel profiles, desktop/IDE
+  and GCP project-mode sync, terminal TUI picker, desktop window, and `380×540` mini switcher.
 - **Lightweight** — a multi-file Python package (standard library only, no third-party runtime deps);
   after install it is one launcher plus one app directory.
 - Non-commercial project, CC BY-NC-SA 4.0. Not affiliated with Google.
@@ -103,12 +104,14 @@ written back to the service.
 
 | Capability | What you get |
 | --- | --- |
-| **Switch + resume** | `use` swaps the credential and then `exec`s `agy --continue` — one action; `--restart` takes over old windows |
+| **Switch + resume** | `use` swaps the credential and then `exec`s `agy --continue` — one action; `--restart` takes over old windows; recaptures the old token and takes an encrypted pre-switch snapshot first |
 | **Account library** | Adopt / add via official `agy acp --login` / import from cc-switch and Antigravity-Manager / groups & tags / export & restore |
 | **Quota & usage** | Official `agy -p /usage` 5-hour + weekly pools, reset countdowns, per-request ledger and token usage |
 | **Ledger & monitoring** | Per-request log, token usage, cost estimates, usage analytics, single-line status |
+| **Multi-target & GCP** | `--target desktop/ide/all` syncs desktop state and IDE-compatible credentials; GCP pay-as-you-go project mode syncs `settings.json` |
+| **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics, `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
-| **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, backup / rollback, CN/EN UI |
+| **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, AES-256-GCM encrypted snapshots/backups, backup / rollback, CN/EN UI |
 
 - **One-command switching** — CLI (`agykeep use`), local Web UI, and desktop client window
   (card / list views).
@@ -146,16 +149,34 @@ written back to the service.
 - **Manual switching** — switch to any account and resume the conversation in one action; no
   automated rotation or background quota-based switching (the official terms and CLI maintainer
   forbid automated account rotation).
+- **Pre-switch safety net** — every switch first recaptures the old account's latest token, then
+  takes an **AES-256-GCM encrypted snapshot** with a local random key before writing the new
+  credential (`~/.config/agykeep/snapshots/`, newest 30 kept); `agykeep snapshots` lists / restores /
+  prunes them. `agykeep backup --encrypt` creates passphrase-encrypted backups
+  (PBKDF2-HMAC-SHA256 + AES-256-GCM); `restore` auto-detects plain or encrypted backups.
+- **Multi-target & GCP project mode** — `use --target desktop` syncs Antigravity desktop state per
+  the `app_storage.json` contract and removes `credential-user-scope`; `--target ide` writes
+  jetski / oauth_creds / `google_accounts.json` (merging and keeping `old` history); `--target all`
+  does all three. GCP pay-as-you-go accounts (top-level `auth_method="gcp"` + `project_id`) sync
+  `settings.json`'s `gcp: {project, location}` block (consumer accounts clear `gcp` and stale
+  `modelProvider="gemini"`); a consumer and different GCP-project accounts for the same email coexist.
+- **Preflight, diagnostics & terminal UX** — `agykeep preflight [account]` is a read-only check of
+  running sessions / keyring / sync targets / writable credentials; `agykeep netcheck` only performs
+  DNS, TCP and TLS handshakes plus local log scanning (**no HTTP requests, no credentials**);
+  `agykeep pick` is a pure-stdlib terminal TUI picker; `agykeep use <account> --json` emits redacted
+  JSON for scripts (without launching agy).
 - **Status line** — `agykeep statusline` can feed agy's statusLine.
 - **MCP** — expose account lookup, recommendation and quota queries to orchestrators such as
   Claude Code or Codex; no switching tool (switching is manual only). Not a proxy.
 - **Parallel instances** — `agykeep run <account>` + `agykeep profile` run another account in
   an isolated `--gemini_dir`.
-- **Operations** — `doctor`, `backup` / `restore` (0600 tar.gz), `/healthz`, audit log, upgrade with
-  automatic rollback; the Web UI auto-checks GitHub Releases (notice only, no self-update) and surfaces
-  connection loss / page script errors.
+- **Operations** — `doctor`, `backup` / `restore` (plaintext `0600 tar.gz` or passphrase-encrypted
+  with `--encrypt`), `snapshots` management, `/healthz`, audit log, upgrade with automatic rollback;
+  the Web UI auto-checks GitHub Releases (notice only, no self-update) and surfaces connection loss /
+  page script errors.
 - **Security** — loopback only, per-process session token, Host / Origin / Sec-Fetch-Site checks,
-  `0600` files and `0700` directories.
+  `0600` files and `0700` directories; snapshots use AES-256-GCM with a local random 256-bit key and
+  encrypted backups use PBKDF2-HMAC-SHA256 + AES-256-GCM.
 - **Bilingual** — Web UI and CLI help in Chinese and English (`--lang en`).
 
 ### What it does not do
@@ -165,6 +186,8 @@ written back to the service.
 - **No automated account rotation / background switching**; switching is manual only.
 - No Google-internal quota/eligibility endpoints, no forged User-Agent, no self-built OAuth.
 - No binary patching, no request-path hooks, no TTFT / payload capture.
+- No writes to the VS Code `state.vscdb` SQLite database (`--target ide` only writes compatible JSON
+  files); desktop sync only updates local state files and never starts or stops the desktop app.
 - No data upload; no account sharing, no relay service.
 
 ## Quick start
@@ -223,6 +246,12 @@ agykeep use 2             # switch to account #2 and resume the latest conversat
 | `agykeep use 2 --switch-only` | Switch only, do not launch agy (scripts) |
 | `agykeep use 2 --restart` | Take over: stop old sessions, restart and resume in place |
 | `agykeep use 2 --verify` | Run `agy models` after switching |
+| `agykeep use 2 --target desktop --target ide` | Sync desktop state / IDE-compatible files (`--target all` for both; `cli` is always written) |
+| `agykeep use 2 --switch-only --json` | Switch only and print redacted JSON (no agy launch, no tokens/credentials) |
+| `agykeep preflight [account]` | Read-only checks: disabled/scope/credential writability/running sessions/keyring/sync targets (`--json`) |
+| `agykeep netcheck` | DNS/TCP/TLS handshake + local log diagnosis (`--no-connect` for local checks only; no HTTP requests) |
+| `agykeep pick` | Terminal TUI account picker and switch (↑/↓ or j/k, Enter, q; stdlib only) |
+| `agykeep snapshots [list\|restore <file> --force\|prune --keep N]` | List / restore / prune encrypted pre-switch snapshots (`--json`) |
 | `agykeep conversations` | List local conversations (`conversation_summaries.db`) |
 | `agykeep conv [ID]` | Read a conversation |
 | `agykeep refresh [account]` | Run the official agy `/usage` once so it refreshes the token |
@@ -236,12 +265,33 @@ agykeep use 2             # switch to account #2 and resume the latest conversat
 | `agykeep mcp` | MCP stdio server (`--print-config` prints client config) |
 | `agykeep run <account> -- <agy args>` | Run another account in an isolated config dir |
 | `agykeep profile list\|start\|stop\|clone-config` | Manage parallel instances |
-| `agykeep backup` / `restore <tar.gz> --force` | Back up / restore the library and quota history |
+| `agykeep backup [--encrypt]` / `restore <backup> --force` | Back up / restore the library and quota history (`--encrypt` = AES-256-GCM passphrase encryption; restore auto-detects) |
 | `agykeep import-am` / `import-ccswitch` | Import accounts from AM / cc-switch |
 | `agykeep dedupe` / `remove` | Merge duplicates / remove an account |
 | `agykeep doctor` | Full self-check |
 
 See `agykeep <command> --help` for every flag.
+
+### Pre-switch safety, multi-target sync & GCP mode
+
+- **Pre-switch snapshot**: the order is "recapture the old token → encrypted snapshot → write new live credential → read-back verification → sync targets / GCP settings".
+  Snapshots are encrypted with `<CONFIG_DIR>/snapshot.key` (`0600`, random key) into `snapshots/YYYYmmdd-HHMMSS-pre-switch.tar.gz.enc`;
+  the newest 30 are kept automatically and a snapshot failure only warns without blocking the switch.
+  `agykeep snapshots restore <name> --force` backs up current data first.
+- **`--target` semantics**: `cli` is always written; `desktop` / `ide` are optional additional targets (repeatable), `all` means all three;
+  the legacy `--full-sync` still works and is equivalent to adding `ide`.
+  - Desktop: Linux `~/.config/Antigravity` and `~/.config/antigravity`, macOS `~/Library/Application Support/Antigravity`, Windows `%APPDATA%/Antigravity`
+    (`AGY_DESKTOP_HOME` overrides). Only when the directory exists it removes `credential-user-scope` and updates the last-login email and GCP flag
+    in `app_storage.json`; corrupt JSON is skipped with a warning.
+  - IDE: writes `jetski-standalone-oauth-token`, `oauth_creds.json` and `google_accounts.json` (merging and preserving `old` history; corrupt files are not overwritten); never writes `state.vscdb`.
+- **GCP pay-as-you-go**: an account is GCP when the credential has `auth_method == "gcp"` and a `project_id`; `region` defaults to `global`.
+  After each switch it sets `settings.json`'s `gcp` block to `{project, location}` (creating the file if needed); consumer accounts clear the `gcp` block;
+  both remove a conflicting `modelProvider == "gemini"` while preserving all other settings.
+  Identities are keyed by `(sub/email, project)`, so a consumer and different GCP-project accounts for the same email coexist in the library.
+- **Guards & force**: `disabled` accounts, or credentials whose recorded OAuth scopes lack `aicode`, are blocked unless `--force` is given (which adds a warning);
+  `requires_reauth` still blocks; `ineligible_reason` only warns. `preflight` is read-only and offline: run `agykeep preflight <account>` first.
+- **Scripts & diagnostics**: `use --json` prints redacted output only (no agy launch, no tokens/credentials); `netcheck` only performs DNS/TCP/TLS handshakes
+  and local log scanning — no HTTP requests, no Google credentials — and masks proxy URL credentials.
 
 ## How switching and resuming work
 
@@ -322,15 +372,22 @@ product boundary, not an omission.
 | `~/.config/agykeep/quota_cache.json` | Quota cache |
 | `~/.config/agykeep/quota_history.jsonl` | Quota snapshots (usage trend) |
 | `~/.config/agykeep/usage-cache.json` | Token-ledger disk cache |
-| `~/.config/agykeep/backups/` | Manual / upgrade backups (newest 10 kept) |
+| `~/.config/agykeep/backups/` | Manual / upgrade backups (plaintext or passphrase-encrypted, newest 10 kept) |
+| `~/.config/agykeep/snapshots/` | Encrypted pre-switch snapshots (AES-256-GCM, newest 30 kept) |
+| `~/.config/agykeep/snapshot.key` | Local snapshot key (32 random bytes, `0600`; override with `AGYKEEP_SNAPSHOT_KEY_FILE`) |
 | `~/.config/agykeep/profiles/` | Parallel-instance config directories |
 | `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (+ `-session`) / `antigravity-oauth-token` | Current agy credential (supports both unified and legacy formats; atomically replaced with stale-format cleanup) |
+| `~/.gemini/antigravity-cli/settings.json` | agy CLI settings; GCP switches set/clear the `gcp` block and clean stale `modelProvider=gemini` (other keys kept, `0600`) |
+| `~/.config/Antigravity/app_storage.json` (platform path above) | Optional `--target desktop` sync target for last-login email / GCP flag; `credential-user-scope` is also removed |
+| `~/.gemini/google_accounts.json` | Optional `--target ide` / `--full-sync` compatible active-account record (merges and keeps `old` history) |
 | `~/.gemini/antigravity-cli/log/cli-*.log` | Call counts, account attribution and failure diagnostics for dashboard/settings |
 | `~/.gemini/antigravity-cli/conversations/*.db` | Conversations and token usage (read-only) |
 | `~/.gemini/antigravity-cli/conversation_summaries.db` | Conversation list (read-only) |
 
 Isolation overrides: `AGYKEEP_HOME`, `AGY_GEMINI_DIR`, `AGYKEEP_LIVE`, `AGY_LOG_DIR`,
-`AGY_CONVERSATIONS_DIR`, `AGY_CONVERSATION_DB`, `AGYKEEP_CACHE`.
+`AGY_CONVERSATIONS_DIR`, `AGY_CONVERSATION_DB`, `AGYKEEP_CACHE`, `AGY_DESKTOP_HOME`.
+Encryption-related: `AGYKEEP_SNAPSHOT_KEY_FILE` (override snapshot key location), `AGYKEEP_PASSPHRASE`
+(passphrase for encrypted backups, avoiding interactive prompts).
 
 ## Security model
 
@@ -340,8 +397,11 @@ Isolation overrides: `AGYKEEP_HOME`, `AGY_GEMINI_DIR`, `AGYKEEP_LIVE`, `AGY_LOG_
   allows `same-site`; APIs allow only `same-origin/none`).
 - Credential files are `0600`, config/backup directories `0700`; writes go through temp files +
   `os.replace`; cross-process `flock`.
-- Backups before writes, read-back verification after switches, automatic rollback on failed
+- Backups before writes (plaintext safety backup + AES-256-GCM encrypted snapshot), read-back verification after switches, automatic rollback on failed
   upgrades, restorable backups.
+- Encryption: automatic snapshots use a local random 256-bit key + AES-256-GCM; `backup --encrypt` derives a key with PBKDF2-HMAC-SHA256 (210,000 iterations, capped at 2,000,000) + AES-256-GCM with header fields bound by AAD; passphrases never touch disk or `argv`; an existing corrupt key file is never overwritten.
+- Read-only preflight and diagnostics: `preflight` makes no network calls and does not modify the library; `netcheck` only performs DNS/TCP/TLS handshakes and local log scanning, sends no HTTP requests and no Google credentials, and masks proxy credentials.
+- GCP/desktop/IDE sync only touches local config: `settings.json` changes only `gcp` / `modelProvider=gemini` and corrupt files are left untouched; no `state.vscdb` writes, no desktop process launch/kill.
 - No telemetry, no proxy port, no binary patching; `--lang` / settings stay local.
 
 See [SECURITY.en.md](SECURITY.en.md) for the threat model and vulnerability reporting.
@@ -354,6 +414,8 @@ See [SECURITY.en.md](SECURITY.en.md) for the threat model and vulnerability repo
   counted (shown at the top of the request log and in `doctor`), so one bad file cannot break a page.
 - System keyring writes use stdin on macOS (`security -i`) and Linux (`secret-tool`) — never via `argv`, and `AGYCRED=none` disables them; keyring is unavailable under WSL, where agy itself falls back to file credentials so switching still works.
 - Already-running agy processes are never hot-swapped; use `--restart` when you need it immediately.
+- `--target ide` only writes compatible JSON files (jetski / oauth_creds / google_accounts) and never modifies the VS Code `state.vscdb`; `--target desktop` only updates local state files and does not restart Antigravity Desktop.
+- Snapshot keys live under the same user permissions as the account library: a same-user local process that can read `snapshot.key` and `snapshots/` can decrypt snapshots (same threat model as the plaintext account library).
 - Windows must be used through WSL (the desktop launcher depends on the WSL environment).
 
 ## Troubleshooting
@@ -362,6 +424,10 @@ See [SECURITY.en.md](SECURITY.en.md) for the threat model and vulnerability repo
 | --- | --- |
 | `agykeep: command not found` | Is `~/.local/bin` on `PATH`? Re-run `./install.sh` |
 | New sessions still use the old account | `agykeep list` shows "file changed by X"; use `--restart` |
+| Switch was refused | `agykeep preflight <account>` shows disabled / missing `aicode` scope / re-login required; `--force` overrides the first two (re-login still needs official authorization) |
+| Network / region / proxy errors | Run `agykeep netcheck` for proxy TCP, DNS, Google endpoint TLS handshakes and local log hits (`UNSUPPORTED_LOCATION` / 429 / stream idle timeout) |
+| Switched to the wrong account | `agykeep snapshots` lists pre-switch snapshots; `agykeep snapshots restore <name> --force` (backs up current data first) |
+| Forgot encrypted-backup passphrase / missing snapshot key | Passphrases are never stored and cannot be recovered; the snapshot key is `~/.config/agykeep/snapshot.key` (without it old snapshots cannot be decrypted) |
 | Quota stuck at "unknown" | Trigger a refresh in the UI or run `agykeep quota` (official `agy -p /usage`); if it still fails, `agykeep refresh` lets the official agy renew the token |
 | Web UI unreachable / 401 | Is the service running on port 3799? A restart invalidates the token — reload the page |
 | Empty request log | Correct `AGY_CONVERSATIONS_DIR`? Does the conversation store contain `gen_metadata` rows? |
@@ -427,7 +493,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 327 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 379 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.
@@ -447,7 +513,7 @@ AGYCRED=none python3 -m unittest discover -s tests -v    # 327 tests
 | [SECURITY.en.md](SECURITY.en.md) · [SECURITY.md](SECURITY.md) | Security model and reporting (English / 中文) |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 | [docs/](docs/README.md) | Design, audit, and screenshot index |
-| [docs/design/](docs/design/) | Historical design notes: credentials, early endpoint research, competitors (incl. removed capabilities) |
+| [docs/design/](docs/design/) | Design notes: credentials, early endpoint research, competitors (incl. removed capabilities), v1.6.0 competitor adoption |
 | [tools/](tools/) | Synthetic demo data and screenshot generators |
 | [docs/audit/](docs/audit/) | Production-readiness audits |
 | [NOTICE.md](NOTICE.md) | Third-party attribution and license boundaries |
