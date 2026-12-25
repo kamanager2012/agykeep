@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 379](https://img.shields.io/badge/tests-379%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 385](https://img.shields.io/badge/tests-385%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -129,6 +129,8 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **预检、诊断与终端体验**：`agykeep preflight [账号]` 只读预检运行会话 / 钥匙串 / 同步目标 / 凭据可写性；
   `agykeep netcheck` 只做 DNS、TCP 与 TLS 握手和本机日志扫描，**不发 HTTP 请求、不带凭据**；
   `agykeep pick` 是纯标准库终端 TUI 选号；`agykeep use <账号> --json` 输出脱敏 JSON 供脚本使用（不启动 agy）。
+  Web UI 的「设置 → 通用 → 安全与诊断」也内置预检、网络诊断、加密快照列表/一键恢复、明文与口令加密备份；
+  账号卡片显示 GCP 徽标，账号详情提供「切号前预检」。
 - **单行状态**：`agykeep statusline` 可接到 agy 的 statusLine。
 - **MCP**：给 Claude Code / Codex 之类的编排器提供查号、推荐和额度查询工具；不提供切号工具（切号必须人工执行）。
 - **并行实例**：`agykeep run <账号>` + `agykeep profile` 用独立 `--gemini_dir`
@@ -433,7 +435,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（379 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（385 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

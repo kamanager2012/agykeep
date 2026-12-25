@@ -43,6 +43,9 @@ agykeep 是**本机工具**：不提供远程服务、不代理模型请求、�
 - 切号前自动快照与手动加密备份默认加密敏感内容；口令来源优先级为 `--passphrase-file` > `AGYKEEP_PASSPHRASE` > 交互式输入，口令不写入磁盘/日志/argv。
 - `preflight` 只读且不联网；`netcheck` 只做 DNS/TCP/TLS 握手（直连或经 HTTP(S) 代理 CONNECT）与本机日志特征扫描，不发 HTTP 请求、不携带 Google 凭据，
   输出中代理 URL 的用户名/密码脱敏；`use --json` 不启动 agy 且只输出脱敏字段。
+- Web UI 暴露的 `GET /api/preflight`、`GET /api/netcheck`、`GET /api/snapshots`、`POST /api/backup`、`POST /api/snapshots/restore`、`POST /api/snapshots/prune`
+  全部受 Host / Origin / Sec-Fetch-Site / 每进程会话令牌保护；快照恢复必须显式 `force=true` 且只接受快照目录内的 `.tar.gz.enc` 文件名（拒绝路径穿越），恢复前自动安全备份；
+  加密备份口令仅通过同源 JSON 请求体在内存中传递，不回显、不写日志、不落盘，且该接口不接受口令文件路径。
 - GCP/桌面端/IDE 同步对损坏 JSON 不覆盖；桌面端同步仅在目录存在时更新白名单键；`settings.json` 只改 `gcp` 与 `modelProvider=gemini`，保留其他设置。
 
 ## 报告漏洞

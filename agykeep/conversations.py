@@ -625,6 +625,8 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
             },
             "project_id": (((quotas.get(acct["id"], {}) or {}).get("raw") or {})
                            .get("codeAssist") or {}).get("cloudaicompanionProject") or "",
+            "gcp_project": mod_accounts.account_project(acct),
+            "auth_method": mod_accounts.credential_auth_method(cred),
             "token_hint": (token[:12] + "…") if token else "",
             "unified": mod_accounts.is_unified_credential(cred),
             "has_refresh_token": bool((cred.get("token") or {}).get("refresh_token")),

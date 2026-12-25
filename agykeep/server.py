@@ -8,6 +8,7 @@ import secrets
 import sys
 import time
 import urllib.parse
+from pathlib import Path
 
 from . import accounts as mod_accounts
 from . import calls as mod_calls
@@ -16,8 +17,10 @@ from . import conversations as mod_conversations
 from . import credentials as mod_credentials
 from . import import_am as mod_import_am
 from . import net as mod_net
+from . import netcheck as mod_netcheck
 from . import notify as mod_notify
 from . import oauth as mod_oauth
+from . import preflight as mod_preflight
 from . import profiles as mod_profiles
 from . import quota as mod_quota
 from . import quota_stats as mod_quota_stats
@@ -28,6 +31,7 @@ from . import switch as mod_switch
 from . import update as mod_update
 from . import usage_hours as mod_usage_hours
 from . import util as mod_util
+from . import vault as mod_vault
 from . import web as mod_web
 
 
@@ -320,6 +324,35 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
             elif path.path == "/api/update/check":
                 qs = dict(urllib.parse.parse_qsl(path.query or ""))
                 self._json(dict(ok=True, **mod_update.check_update(force=(qs.get("force") or "") == "1")))
+            elif path.path == "/api/preflight":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                with mod_util.file_lock():
+                    store = copy.deepcopy(mod_accounts.get_store())
+                settings = mod_notify.load_settings(store)
+                needle = (qs.get("account") or "").strip()
+                target = mod_credentials.resolve_account(store, needle) if needle else None
+                restart = ((qs.get("restart") == "1") if "restart" in qs
+                           else bool(settings.get("restart_after_switch")))
+                keyring = (False if qs.get("no_keyring") == "1"
+                           else bool(settings.get("keyring", True)))
+                result = mod_preflight.run_preflight(
+                    store, target, restart=restart, sync=qs.get("no_sync") != "1",
+                    keyring=keyring,
+                    targets=["desktop"] if settings.get("desktop_sync") else None,
+                    full_sync=bool(settings.get("full_sync")))
+                self._json(result)
+            elif path.path == "/api/netcheck":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                try:
+                    timeout = float(qs.get("timeout") or 6.0)
+                except ValueError:
+                    timeout = 6.0
+                timeout = max(1.0, min(30.0, timeout))
+                connect = (qs.get("no_connect") or "") != "1"
+                self._json(mod_netcheck.run_netcheck(timeout=timeout, connect=connect))
+            elif path.path == "/api/snapshots":
+                self._json({"ok": True, "dir": str(mod_vault.snapshot_dir()),
+                            "snapshots": mod_vault.list_snapshots()})
             elif path.path == "/api/import/sources":
                 live_email = ""
                 live_unified = False
@@ -442,6 +475,57 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                             "verified": bool(target.get("_switch_verified")),
                             "warning": warn_text,
                             "running": running_now, "restarted": rr, "resume": resume})
+            elif path == "/api/backup":
+                body = self._body()
+                encrypt = body.get("encrypt") is True
+                passphrase = body.get("passphrase")
+                if encrypt:
+                    if not isinstance(passphrase, str) or not passphrase:
+                        self._json({"error": "加密备份需要口令"}, 400)
+                        return
+                    if len(passphrase) > 1024:
+                        self._json({"error": "口令过长"}, 400)
+                        return
+                elif passphrase not in (None, ""):
+                    self._json({"error": "未启用加密时不要传口令"}, 400)
+                    return
+                with mod_util.file_lock():
+                    out = mod_accounts.backup_config(
+                        encrypt=encrypt, passphrase=passphrase if encrypt else None)
+                mod_conversations.audit_log("backup", encrypted=encrypt, name=out.name)
+                self._json({"ok": True, "path": str(out), "name": out.name,
+                            "encrypted": encrypt,
+                            "size": out.stat().st_size if out.exists() else 0})
+            elif path == "/api/snapshots/restore":
+                body = self._body()
+                name = str(body.get("name") or "").strip()
+                if (not name or len(name) > 240 or Path(name).name != name
+                        or name.startswith(".") or not name.endswith(mod_vault.SNAPSHOT_SUFFIX)):
+                    self._json({"error": "快照文件名不合法"}, 400)
+                    return
+                snap_dir = mod_vault.snapshot_dir().resolve()
+                candidate = (snap_dir / name).resolve()
+                if candidate.parent != snap_dir or not candidate.is_file():
+                    self._json({"error": "快照不存在"}, 404)
+                    return
+                if body.get("force") is not True:
+                    self._json({"error": "恢复快照会覆盖当前账号库，需要 force=true"}, 400)
+                    return
+                with mod_util.file_lock():
+                    info = mod_accounts.restore_config(str(candidate), force=True)
+                mod_conversations.audit_log("snapshot_restore", name=name)
+                self._json({"ok": True, "name": name, "restored": info["restored"],
+                            "safety_backup": info["safety_backup"]})
+            elif path == "/api/snapshots/prune":
+                body = self._body()
+                keep = body.get("keep", 30)
+                if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1 or keep > 1000:
+                    self._json({"error": "keep 必须是 1–1000 的整数"}, 400)
+                    return
+                deleted = mod_vault.prune_snapshots(keep=keep)
+                mod_conversations.audit_log("snapshot_prune", keep=keep, deleted=len(deleted))
+                self._json({"ok": True, "deleted": len(deleted),
+                            "snapshots": mod_vault.list_snapshots()})
             elif path == "/api/account/update":
                 body = self._body()
                 aid = body.get("id") or ""

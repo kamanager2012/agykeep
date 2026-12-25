@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 379](https://img.shields.io/badge/tests-379%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 385](https://img.shields.io/badge/tests-385%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -164,7 +164,9 @@ written back to the service.
   running sessions / keyring / sync targets / writable credentials; `agykeep netcheck` only performs
   DNS, TCP and TLS handshakes plus local log scanning (**no HTTP requests, no credentials**);
   `agykeep pick` is a pure-stdlib terminal TUI picker; `agykeep use <account> --json` emits redacted
-  JSON for scripts (without launching agy).
+  JSON for scripts (without launching agy). The Web UI's Settings → General → Security & diagnostics
+  panel also provides preflight, network diagnostics, snapshot list/one-click restore, and plain or
+  passphrase-encrypted backups; account cards show a GCP badge and account details offer "Preflight".
 - **Status line** — `agykeep statusline` can feed agy's statusLine.
 - **MCP** — expose account lookup, recommendation and quota queries to orchestrators such as
   Claude Code or Codex; no switching tool (switching is manual only). Not a proxy.
@@ -493,7 +495,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 379 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 385 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

@@ -182,6 +182,7 @@ function renderDashboard() {
     '<div class="am-dash-head">' +
       '<h1 class="am-hello">' + (UI_LANG === 'en' ? 'Hello, ' : '你好，') + '<span data-no-i18n>' + esc(greetingName) + '</span></h1>' +
       '<div class="am-head-actions">' +
+        '<button class="am-btn-ghost" onclick="openSecurityTools()">' + L('安全与诊断', 'Security & diagnostics') + '</button>' +
         '<button class="am-btn-ghost" onclick="addAccount()">＋ 添加账号</button>' +
         '<button class="am-btn-primary" onclick="refreshQuota(this)">刷新配额</button>' +
       '</div>' +
@@ -476,6 +477,7 @@ function renderAccounts() {
         ICO.trash + '</button>' +
       '<div class="top" title="' + esc((a.plan || '') + ' · ' + (a.expires_text || '')) + '">' + avatarOf(a) +
         '<div style="min-width:0;flex:1"><div class="email"><span class="em">' + esc(a.email) + '</span>' +
+          (a.gcp_project ? '<span class="pbadge" title="' + esc('GCP pay-as-you-go · ' + a.gcp_project) + '">GCP</span>' : '') +
           (tierOf(a) ? '<span class="pbadge">' + tierOf(a) + '</span>' : '') +
           (burnSoon(a) ? '<span class="tag warn" title="按最近几小时的消耗速度估算，重置前会用完">≈' +
             esc(burnSoon(a)) + '</span>' : '') +
@@ -751,6 +753,9 @@ async function showDetail(id) {
     '<button class="close" style="margin-left:auto" onclick="closeModal()">关闭</button></h3>' +
     '<div class="kv">' +
     '<span>账号 ID</span><span class="mono">' + esc(a.id) + '</span>' +
+    '<span>' + L('账号模式', 'Account mode') + '</span><span>' + (a.gcp_project
+      ? 'GCP pay-as-you-go · <span class="mono">' + esc(a.gcp_project) + '</span>'
+      : 'consumer' + (UI_LANG === 'en' ? ' (subscription)' : '（订阅）')) + '</span>' +
     '<span>套餐</span><span>' + esc(a.plan || '未知') + '</span>' +
     '<span>资格检测</span><span>已停用；以官方 agy 运行结果为准</span>' +
     '<span>凭据到期</span><span>' + esc(a.expires_text) + (a.expires_at ? '（' + new Date(a.expires_at * 1000).toLocaleString() + '）' : '') + '</span>' +
@@ -831,6 +836,7 @@ async function showDetail(id) {
       ((a.is_live || !st.running_count) ? '' : '<button class="warn" title="会结束正在跑的 agy 会话：当前回合中断，随后在新账号下续接同一段对话" onclick="closeModal();switchTo(' + jsArg(a.id) + ', null, false, true)">切换并原地续接</button>') +
       (a.is_live ? '' : '<button onclick="closeModal();switchTo(' + jsArg(a.id) + ')">仅切换</button>') +
       '<button onclick="openTerminal(\'\', this)">开新会话(本账号)</button>' +
+      '<button onclick="closeModal();openPreflight(' + jsArg(a.id) + ')">' + L('切号前预检', 'Preflight') + '</button>' +
       '<button onclick="copyCmd(' + jsArg('agykeep use ' + shQuote(a.email) + ' -c') + ')">复制「切换并续接」命令</button>' +
       '<button onclick="closeModal();addAccount()">重新授权登录</button>' +
     '</div>');

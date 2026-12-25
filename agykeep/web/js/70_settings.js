@@ -38,6 +38,14 @@ function renderSettings() {
         row('重启 agy 会话', '原地重启：herdr/tmux 在同一个 pane 里续接；裸终端才开新窗口', '<button class="am-btn-ghost warn" onclick="openRestartPicker(this)">重启 (' + (st.running_count || 0) + ')</button>') +
         row('清空额度快照', '删除本地 quota_history.jsonl（用量趋势重置）', '<button class="am-btn-ghost danger" onclick="clearHistory(this)">清空</button>') +
         row('重新扫描日志', '清空解析缓存，重新统计请求日志', '<button class="am-btn-ghost" onclick="reloadAll(this)">重新扫描</button>') +
+      '</div>' +
+      '<div class="am-panel" style="margin-top:12px"><div class="am-panel-h">' + icon('shield') +
+        '<span>' + L('安全与诊断', 'Security & diagnostics') + '</span>' +
+        '<span class="sub-inline">' + L('v1.6 新增', 'New in v1.6') + '</span></div>' +
+        row(L('切号前预检', 'Preflight'), L('只读、不联网：账号状态 / 凭据可写 / 运行会话 / 同步目标', 'Read-only and offline: account state / writable credentials / running sessions / sync targets'), '<button class="am-btn-ghost" onclick="openPreflight()">' + L('运行预检', 'Run preflight') + '</button>') +
+        row(L('网络 / 代理 / 地区诊断', 'Network / proxy / region diagnostics'), L('DNS / TCP / TLS 握手 + 本机日志扫描；不发 HTTP 请求、不带凭据', 'DNS / TCP / TLS handshakes + local log scan; no HTTP requests, no credentials'), '<button class="am-btn-ghost" onclick="openNetcheck()">' + L('开始诊断', 'Run diagnostics') + '</button>') +
+        row(L('切号前自动快照', 'Encrypted pre-switch snapshots'), L('AES-256-GCM 加密，保留最近 30 份；可一键恢复（恢复前自动备份）', 'AES-256-GCM encrypted, newest 30 kept; one-click restore (backs up current data first)'), '<button class="am-btn-ghost" onclick="openSnapshots()">' + L('查看快照', 'View snapshots') + '</button>') +
+        row(L('备份账号库', 'Back up account store'), L('明文 tar.gz 或口令加密（AES-256-GCM）；加密备份可用 CLI restore 恢复', 'Plaintext tar.gz or passphrase-encrypted (AES-256-GCM); restore encrypted backups via CLI restore'), '<button class="am-btn-ghost" onclick="backupPlain(this)">' + L('明文备份', 'Plain backup') + '</button> <button class="am-btn-ghost" onclick="openEncryptedBackup()">' + L('加密备份…', 'Encrypted backup…') + '</button>') +
       '</div>';
   } else if (SETTINGS_TAB === 'account') {
     body =

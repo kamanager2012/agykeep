@@ -5,6 +5,13 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.1（Web UI 暴露安全与诊断能力：预检 / 网络诊断 / 快照恢复 / 加密备份 / GCP 标识）
+
+- **Web UI「设置 → 通用 → 安全与诊断」**：新增切号前预检（可选目标账号，只读不联网，带结果明细）、网络/代理/地区诊断（完整 TLS 握手或仅本地检查）、切号前加密快照列表与一键恢复、明文/口令加密备份入口；弹窗展示结果，中英双语。
+- **新增本地 Web API**（全部走现有 Host / Origin / Sec-Fetch-Site / 每进程会话令牌校验，服务仅监听 `127.0.0.1`）：`GET /api/preflight`、`GET /api/netcheck`、`GET /api/snapshots`、`POST /api/backup`、`POST /api/snapshots/restore`（必须显式 `force=true`，仅接受快照目录内的 `.tar.gz.enc` 文件名，恢复前自动安全备份）、`POST /api/snapshots/prune`。`netcheck` 仍只做 DNS/TCP/TLS 握手与本机日志扫描，不发 HTTP 请求；加密备份口令仅随同源请求在内存中传递，不回显、不写日志/磁盘。
+- **账号视图**：`/api/state` 账号条目增加 `gcp_project` / `auth_method`；账号卡片显示 GCP 徽标，详情显示账号模式（consumer / GCP pay-as-you-go 项目），并提供「切号前预检」按钮。
+- **测试**：新增 `tests/test_web_tools_api.py`（预检只读与目标、netcheck 参数、快照列表/恢复/清理/路径校验、明文与加密备份及口令校验、GCP 状态字段）；全量 `385` 项测试通过。
+
 ### 1.6.0（竞品借鉴：加密快照与备份、多端/GCP 同步、切号预检、网络诊断、TUI 与 JSON）
 
 > 合规边界不变：不反代/不中转模型请求、凭据不出本机、不改 agy 可执行文件、不做云端同步、仅监听 `127.0.0.1`、
