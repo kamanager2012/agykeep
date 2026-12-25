@@ -138,6 +138,17 @@ def sync_desktop_state(cred: dict) -> dict:
     return result
 
 
+def desktop_plan() -> dict:
+    """切号前展示用：桌面端目录、app_storage.json 与待清理的 scope 文件。"""
+    ds = desktop_status()
+    return {
+        "available": ds["available"],
+        "dirs": ds["dirs"],
+        "app_storage": ds["app_storage"],
+        "scope_files": [str(p) for p in _scope_paths() if p.exists()],
+    }
+
+
 def settings_path() -> Path:
     """agy CLI 的 settings.json：优先跟随当前 live 凭据所在目录。"""
     try:
@@ -145,6 +156,157 @@ def settings_path() -> Path:
     except Exception:
         live_parent = mod_state.CLI_DIR
     return live_parent / "settings.json"
+
+
+def _load_settings_doc(path: Path) -> tuple[dict | None, str, bool]:
+    """读取 settings.json：返回 (doc, error, exists)；只读、不创建。"""
+    if not path.is_file():
+        return {}, "", False
+    try:
+        raw = path.read_text(encoding="utf-8")
+        doc = json.loads(raw) if raw.strip() else {}
+        if not isinstance(doc, dict):
+            raise ValueError("顶层不是对象")
+    except Exception as exc:
+        return None, str(exc), True
+    return doc, "", True
+
+
+def _doc_summary(doc: dict | None) -> dict:
+    """settings.json 的无敏感摘要：只展示 gcp 块、modelProvider 与其余键数量。"""
+    if not isinstance(doc, dict):
+        return {"gcp": None, "model_provider": "", "other_keys": 0}
+    gcp = doc.get("gcp")
+    gcp_summary = None
+    if isinstance(gcp, dict):
+        gcp_summary = {"project": str(gcp.get("project") or ""),
+                       "location": str(gcp.get("location") or "")}
+    mp = doc.get("modelProvider")
+    return {
+        "gcp": gcp_summary,
+        "model_provider": mp if isinstance(mp, str) else "",
+        "other_keys": len([k for k in doc if k not in ("gcp", "modelProvider")]),
+    }
+
+
+def read_settings_summary(path: Path | None = None) -> dict:
+    """当前 settings.json 的只读摘要，供设置页 / 账号详情展示（不包含其他键的值）。"""
+    p = Path(path) if path is not None else settings_path()
+    doc, error, exists = _load_settings_doc(p)
+    out = {"path": str(p), "exists": exists, "gcp": None, "model_provider": "",
+           "model_provider_conflict": False, "other_keys": 0, "error": ""}
+    if error:
+        out["error"] = "settings.json 无法解析: " + error
+        return out
+    summary = _doc_summary(doc)
+    out.update(summary)
+    out["model_provider_conflict"] = (
+        str(out.get("model_provider") or "").strip().lower() == "gemini")
+    return out
+
+
+def _build_gcp_plan(cred: dict, path: Path | None = None) -> tuple[dict, dict | None, bool]:
+    """计算 settings.json 将要发生的变化（与 sync_gcp_settings 共用同一套判断）。"""
+    p = Path(path) if path is not None else settings_path()
+    is_gcp = mod_accounts.credential_is_gcp(cred)
+    project = mod_accounts.credential_project(cred) if is_gcp else ""
+    region = (mod_accounts.credential_region(cred) or "global") if is_gcp else ""
+    doc, load_error, exists = _load_settings_doc(p)
+    before = _doc_summary(doc)
+    plan = {
+        "ok": True, "changed": False, "action": "none", "path": str(p),
+        "project": project, "location": region, "is_gcp": is_gcp, "exists": exists,
+        "before": before,
+        "after": {"gcp": before["gcp"], "model_provider": before["model_provider"]},
+        "model_provider_removed": False, "gcp_removed": False, "gcp_set": False,
+        "error": "",
+    }
+    if is_gcp and not project:
+        plan.update({"ok": False, "action": "error",
+                     "error": "GCP 凭据缺少 project_id，未改动 settings.json"})
+        return plan, None, False
+    if load_error:
+        plan.update({"ok": False, "action": "error",
+                     "error": f"settings.json 无法解析，未改动: {load_error}"})
+        return plan, None, False
+    if not exists and not is_gcp:
+        return plan, doc, False
+    out_doc = dict(doc or {})
+    changed = False
+    mp = out_doc.get("modelProvider")
+    if isinstance(mp, str) and mp.strip().lower() == "gemini":
+        out_doc.pop("modelProvider", None)
+        plan["model_provider_removed"] = True
+        changed = True
+    gcp_removed = False
+    gcp_set = False
+    if is_gcp:
+        desired = {"project": project, "location": region or "global"}
+        existing = out_doc.get("gcp")
+        if (not isinstance(existing, dict) or existing.get("project") != desired["project"]
+                or existing.get("location") != desired["location"]):
+            out_doc["gcp"] = desired
+            gcp_set = True
+            changed = True
+    elif "gcp" in out_doc:
+        out_doc.pop("gcp", None)
+        gcp_removed = True
+        changed = True
+    after = _doc_summary(out_doc)
+    plan.update({
+        "changed": changed,
+        "model_provider_removed": plan["model_provider_removed"],
+        "gcp_removed": gcp_removed,
+        "gcp_set": gcp_set,
+        "after": {"gcp": after["gcp"], "model_provider": after["model_provider"]},
+    })
+    if changed:
+        if is_gcp:
+            plan["action"] = "set" if gcp_set else "cleaned"
+        else:
+            plan["action"] = "removed" if gcp_removed else "cleaned"
+    return plan, (out_doc if changed else None), changed
+
+
+def plan_gcp_settings(cred: dict, path: Path | None = None) -> dict:
+    """只读预览：切到该凭据后 settings.json 是写入、清理还是保持不变。"""
+    plan, _doc, _changed = _build_gcp_plan(cred, path)
+    return plan
+
+
+def gcp_status_payload(target: dict | None = None) -> dict:
+    """设置页 / 账号详情 / 切号预检共用的只读 GCP 状态（不联网、不写文件）。"""
+    path = settings_path()
+    try:
+        live_cred = mod_accounts.read_live_credential()
+    except Exception:
+        live_cred = None
+    live_cred = live_cred if isinstance(live_cred, dict) else {}
+    live_claims = mod_accounts.account_claims(live_cred) if live_cred else {}
+    live = {
+        "email": live_claims.get("email") or str(live_cred.get("id_token_email") or ""),
+        "auth_method": (mod_accounts.credential_auth_method(live_cred) if live_cred else ""),
+        "gcp_project": (mod_accounts.credential_project(live_cred)
+                        if live_cred and mod_accounts.credential_is_gcp(live_cred) else ""),
+    }
+    payload = {
+        "ok": True,
+        "live": live,
+        "settings": read_settings_summary(path),
+        "target": None,
+        "plan": None,
+    }
+    if target is not None:
+        cred = target.get("credential") or {}
+        payload["target"] = {
+            "id": target.get("id"),
+            "email": mod_accounts.account_email(target),
+            "label": mod_accounts.account_label(target),
+            "auth_method": mod_accounts.credential_auth_method(cred),
+            "gcp_project": mod_accounts.account_project(target),
+        }
+        payload["plan"] = plan_gcp_settings(cred, path)
+    return payload
 
 
 def sync_gcp_settings(cred: dict) -> dict:
@@ -155,48 +317,12 @@ def sync_gcp_settings(cred: dict) -> dict:
       location 缺省 global；settings.json 不存在时创建；
     - consumer：只在已有 gcp 块时删除；settings.json 不存在时不动。
     """
-    path = settings_path()
-    is_gcp = mod_accounts.credential_is_gcp(cred)
-    project = mod_accounts.credential_project(cred) if is_gcp else ""
-    region = (mod_accounts.credential_region(cred) or "global") if is_gcp else ""
-    result = {"ok": True, "changed": False, "action": "none", "path": str(path),
-              "project": project, "location": region}
-    if is_gcp and not project:
-        return {"ok": False, "changed": False, "action": "error", "path": str(path),
-                "error": "GCP 凭据缺少 project_id，未改动 settings.json"}
-    doc: dict = {}
-    if path.is_file():
-        try:
-            raw = path.read_text(encoding="utf-8")
-            doc = json.loads(raw) if raw.strip() else {}
-            if not isinstance(doc, dict):
-                raise ValueError("顶层不是对象")
-        except Exception as exc:
-            return {"ok": False, "changed": False, "action": "error", "path": str(path),
-                    "error": f"settings.json 无法解析，未改动: {exc}"}
-    elif not is_gcp:
-        return result
-    changed = False
-    mp = doc.get("modelProvider")
-    if isinstance(mp, str) and mp.strip().lower() == "gemini":
-        doc.pop("modelProvider", None)
-        changed = True
-    gcp_removed = False
-    gcp_set = False
-    if is_gcp:
-        desired = {"project": project, "location": region or "global"}
-        existing = doc.get("gcp")
-        if (not isinstance(existing, dict) or existing.get("project") != desired["project"]
-                or existing.get("location") != desired["location"]):
-            doc["gcp"] = desired
-            gcp_set = True
-            changed = True
-    elif "gcp" in doc:
-        doc.pop("gcp", None)
-        gcp_removed = True
-        changed = True
-    if not changed:
-        return result
+    plan, out_doc, changed = _build_gcp_plan(cred)
+    if not plan["ok"]:
+        return plan
+    if not changed or out_doc is None:
+        return plan
+    path = Path(plan["path"])
     try:
         created_dir = not path.parent.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,13 +332,10 @@ def sync_gcp_settings(cred: dict) -> dict:
             except OSError:
                 pass
         mod_util.atomic_write(
-            path, (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), 0o600)
+            path, (json.dumps(out_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), 0o600)
     except OSError as exc:
-        return {"ok": False, "changed": False, "action": "error", "path": str(path),
-                "error": f"写入 settings.json 失败: {exc}"}
-    result["changed"] = True
-    if is_gcp:
-        result["action"] = "set" if gcp_set else "cleaned"
-    else:
-        result["action"] = "removed" if gcp_removed else "cleaned"
-    return result
+        failed = dict(plan)
+        failed.update({"ok": False, "changed": False, "action": "error",
+                       "error": f"写入 settings.json 失败: {exc}"})
+        return failed
+    return plan

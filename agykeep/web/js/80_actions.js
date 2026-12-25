@@ -118,26 +118,13 @@ async function checkSwitchHealth(email, startedAt) {
     return;
   }
 }
-async function switchTo(id, btn, resume, restart) {
-  if (restart && !confirm('会结束正在跑的 agy 会话：当前回合中断，随后在新账号下续接同一段对话。继续？')) return;
-  if (btn) btn.disabled = true;
-  const startedAt = Date.now() / 1000;
-  try {
-    const r = await postJSON('/api/switch', { id: id, resume: !!resume, restart: !!restart });
-    const rr = r.restarted || {};
-    let msg = '已切换到 ' + (r.email || id);
-    if (rr.respawned && rr.respawned.length) msg += '（已原地重启 ' + rr.respawned.length + ' 个会话并续接）';
-    else if (r.running) msg += '（' + r.running + ' 个旧会话会写回旧凭据、可能撤销这次切换）';
-    if (r.resume && r.resume.ok) msg += '，已在新终端续接' + (r.resume.title ? '「' + r.resume.title + '」' : '最近对话');
-    else if (resume && r.resume && !r.resume.ok) msg += '；自动续接失败：' + (r.resume.error || '未知原因') + '，可手动运行 ' + (r.resume.fallback || 'agy -c');
-    toast(msg);
-    if (r.warning) toast(r.warning, true);
-    await refreshState();
-    checkSwitchHealth(r.email, startedAt);
-  } catch (e) {
-    toast('切换失败：' + e.message, true);
-    if (btn) btn.disabled = false;
-  }
+function switchTo(id, btn, resume, restart, targetMode) {
+  // 切号前统一进入确认框：显示加密快照、同步目标和 settings.json 预览，确认后才调用 /api/switch
+  openSwitchConfirm(id, {
+    resume: !!resume,
+    restart: !!restart,
+    targetMode: switchTargetFor(btn, targetMode),
+  });
 }
 let RP_STATE = null;
 
@@ -336,7 +323,8 @@ async function addAccount(tab) {
       '<div id="fullPreview" class="notice" style="display:none"></div>';
   } else {
     pane = '<p class="muted" style="font-size:12.5px;margin:2px 0 10px">粘贴单个或批量账号凭据 JSON；完整账号库恢复请用上方「完整恢复」。</p>' +
-      '<textarea id="batchJson" class="ta" placeholder=\'[{"token":{"access_token":"ya29...","refresh_token":"1//..."},"id_token_email":"user@example.com"}]\'></textarea>' +
+      '<p class="muted" style="font-size:12px;margin:-4px 0 10px">支持 GCP 凭据（凭据顶层 <span class="mono">auth_method="gcp"</span> + <span class="mono">project_id</span> / <span class="mono">region</span>）；导入 GCP 账号后会给出明确提示，切到该账号时按 GCP 模式更新 settings.json。</p>' +
+      '<textarea id="batchJson" class="ta" placeholder=\'{"auth_method":"gcp","project_id":"my-project","region":"us","token":{"access_token":"ya29...","refresh_token":"1//..."},"id_token_email":"user@example.com"}\'></textarea>' +
       '<div style="margin-top:10px"><button class="primary" onclick="importApply(\'batch\', this)">导入</button></div>';
   }
   showModal('<h3>添加 Antigravity 账号<button class="close" onclick="closeModal()">关闭</button></h3>' +
@@ -391,6 +379,9 @@ async function previewFullImport(btn) {
       box.innerHTML = '共 ' + r.total + ' 个账号：新增 ' + (r.added || []).length +
         '，更新 ' + (r.updated || []).length + '，跳过 ' + (r.skipped || []).length +
         '，缺凭据 ' + (r.missing_creds || []).length + '。' +
+        ((r.gcp_accounts || []).length
+          ? '其中 GCP 项目账号 ' + r.gcp_accounts.length + ' 个（切号时会写入/更新 settings.json 的 gcp 块）。'
+          : '') +
         (r.mode === 'replace' ? '完整覆盖会恢复设置和当前账号。' : '合并导入不会改变本机设置和当前账号。');
     }
   } catch (e) {
@@ -412,6 +403,7 @@ async function importFullApply(btn) {
     toast('导入完成：新增 ' + (r.added || []).length + '，更新 ' + (r.updated || []).length +
       '，跳过 ' + (r.skipped || []).length + '，缺凭据 ' + (r.missing_creds || []).length);
     await refreshState();
+    if ((r.gcp_accounts || []).length) showGcpImportNotice(r.gcp_accounts);
   } catch (e) {
     toast('导入失败：' + e.message, true);
     if (btn) { btn.disabled = false; btn.textContent = old; }
@@ -437,6 +429,7 @@ async function importApply(kind, btn) {
       ? '已导入：' + list.join('、') + (skip.length ? '（跳过已存在 ' + skip.length + ' 个）' : '')
       : (skip.length ? '没有新增：' + skip.length + ' 个账号已在本机账号库' : '没有新增账号'));
     await refreshState();
+    if ((r.gcp_accounts || []).length) showGcpImportNotice(r.gcp_accounts);
   } catch (e) {
     toast('导入失败：' + e.message, true);
     if (btn) { btn.disabled = false; btn.textContent = old; }
@@ -451,8 +444,9 @@ function pollAdd(flow) {
       if (r.status === 'ok') {
         clearInterval(timer);
         closeModal();
-        toast('已添加 ' + (r.email || '账号'));
+        toast('已添加 ' + (r.email || '账号') + (r.gcp_project ? '（GCP · ' + r.gcp_project + '）' : ''));
         await refreshState();
+        if (r.gcp_project) showGcpImportNotice([{ email: r.email, project: r.gcp_project }]);
       } else if (r.status === 'error') {
         clearInterval(timer);
         const hint = $('#cbHint');

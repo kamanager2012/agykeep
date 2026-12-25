@@ -224,18 +224,73 @@ def secure_paths() -> None:
 
 
 
-def _prune_backup_archives(keep: int = 10) -> None:
-    """只留最近 N 个数据备份（明文 tar.gz 与加密 .tar.gz.enc），避免 backups/ 无限增长。"""
+def _valid_backup_files() -> list[Path]:
+    """backups/ 下合法的备份文件：非隐藏、普通文件、非符号链接、.tar.gz / .tar.gz.enc。"""
+    base = mod_state.BACKUP_DIR
+    if not base.is_dir():
+        return []
+    files: list[Path] = []
     try:
-        files = [p for p in mod_state.BACKUP_DIR.glob("*.tar.gz*") if p.is_file()]
-        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        entries = list(base.iterdir())
     except OSError:
-        return
-    for old in files[keep:]:
+        return files
+    for path in entries:
+        name = path.name
+        if name.startswith(".") or not (name.endswith(".tar.gz") or name.endswith(".tar.gz.enc")):
+            continue
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+        except OSError:
+            continue
+        files.append(path)
+    return files
+
+
+def list_backups() -> list[dict]:
+    """列出 backups/ 下的备份（最新在前）；元数据不含口令或内容。"""
+    entries: list[tuple[int, str, dict]] = []
+    for path in _valid_backup_files():
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        row = {
+            "name": path.name,
+            "path": str(path),
+            "size": st.st_size,
+            "modified": int(st.st_mtime),
+            "encrypted": path.name.endswith(".tar.gz.enc"),
+            "safety": path.name.startswith("pre-restore-"),
+        }
+        entries.append((st.st_mtime_ns, path.name, row))
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [row for _ns, _name, row in entries]
+
+
+def prune_backup_archives(keep: int = 10) -> list[str]:
+    """只留最近 N 个合法备份，返回被删除的文件名列表。"""
+    keep = max(1, int(keep))
+    entries: list[tuple[int, str, Path]] = []
+    for path in _valid_backup_files():
+        try:
+            entries.append((path.stat().st_mtime_ns, path.name, path))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    deleted: list[str] = []
+    for _ns, _name, old in entries[keep:]:
         try:
             old.unlink()
+            deleted.append(old.name)
         except OSError:
             pass
+    return deleted
+
+
+def _prune_backup_archives(keep: int = 10) -> None:
+    """只留最近 N 个数据备份（明文 tar.gz 与加密 .tar.gz.enc），避免 backups/ 无限增长。"""
+    prune_backup_archives(keep=keep)
 
 
 

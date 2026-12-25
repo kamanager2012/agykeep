@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 385](https://img.shields.io/badge/tests-385%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 405](https://img.shields.io/badge/tests-405%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -129,8 +129,9 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **预检、诊断与终端体验**：`agykeep preflight [账号]` 只读预检运行会话 / 钥匙串 / 同步目标 / 凭据可写性；
   `agykeep netcheck` 只做 DNS、TCP 与 TLS 握手和本机日志扫描，**不发 HTTP 请求、不带凭据**；
   `agykeep pick` 是纯标准库终端 TUI 选号；`agykeep use <账号> --json` 输出脱敏 JSON 供脚本使用（不启动 agy）。
-  Web UI 的「设置 → 通用 → 安全与诊断」也内置预检、网络诊断、加密快照列表/一键恢复、明文与口令加密备份；
-  账号卡片显示 GCP 徽标，账号详情提供「切号前预检」。
+  Web UI 的「设置 → 通用 → 安全与诊断」内置预检、网络诊断、加密快照与备份管理；账号卡片 / 列表 / 详情可在切换按钮旁直接选择 `cli|desktop|ide|all`，
+  切号前确认框展示本次加密快照、同步目标、`settings.json` 动作与预检，切号后展示快照 / 同步 / 警告明细。卡片 / 列表显示 GCP 徽标，
+  账号详情与「设置 → 账号」展示当前模式与 `settings.json` 只读预览，导入 / 登录添加 GCP 凭据时给出明确提示。
 - **单行状态**：`agykeep statusline` 可接到 agy 的 statusLine。
 - **MCP**：给 Claude Code / Codex 之类的编排器提供查号、推荐和额度查询工具；不提供切号工具（切号必须人工执行）。
 - **并行实例**：`agykeep run <账号>` + `agykeep profile` 用独立 `--gemini_dir`
@@ -290,10 +291,10 @@ agykeep serve --open        # 或者只开浏览器标签页
 | 页面 | 内容 |
 | --- | --- |
 | 仪表盘 | 账号健康环、额度族卡、最佳账号推荐（Gemini / Claude / 均衡）、当前账号额度、对话续接 |
-| 账号 | 分组 / 标签 / 筛选、卡片或列表、`⋯` 与点击表头排序、>12 自动分页、切换、详情（token 掩码，可展开/复制） |
+| 账号 | 分组 / 标签 / 筛选、卡片或列表、`⋯` 与点击表头排序、>12 自动分页、目标选择（cli / desktop / ide / all）+ 切号前确认与结果明细、详情（GCP 模式 / settings.json 预览 / 预检） |
 | 请求日志 | 逐请求账本（请求日志 / 供应商 / 模型三个页签）：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 / 总耗时 / 状态码；按模型、时间、状态码筛选，分页，点行看请求详情并回会话，列可开关 |
 | 用量统计 | 趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照 |
-| 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、并行实例、备份与自检 |
+| 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
 页面右上角可切换明暗主题、中英文与「速切小窗」；检测到 agy 在跑时可一键「重启 agy 会话」。
 
@@ -435,7 +436,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（385 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（405 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

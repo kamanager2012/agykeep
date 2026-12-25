@@ -28,6 +28,7 @@ from . import request_log as mod_request_log
 from . import settings as mod_settings
 from . import state as mod_state
 from . import switch as mod_switch
+from . import targets as mod_targets
 from . import update as mod_update
 from . import usage_hours as mod_usage_hours
 from . import util as mod_util
@@ -41,6 +42,66 @@ class LocalHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 64
 
+
+BACKUP_KEEP = 10
+
+
+def _gcp_entry(email: str, project: str) -> dict:
+    return {"email": str(email or "").strip().lower(), "project": str(project or "").strip()}
+
+
+def _dedupe_gcp(rows: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("project"):
+            continue
+        email = str(row.get("email") or "").strip().lower()
+        project = str(row.get("project") or "").strip()
+        key = (email, project.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(_gcp_entry(email, project))
+    return out
+
+
+def _gcp_entries_from_store(store: dict, emails: list[str]) -> list[dict]:
+    want = {str(e).strip().lower() for e in emails if isinstance(e, str) and "@" in str(e)}
+    rows: list[dict] = []
+    if not want:
+        return rows
+    for acct in (store or {}).get("accounts", {}).values():
+        email = (mod_accounts.account_email(acct) or "").strip().lower()
+        project = mod_accounts.account_project(acct)
+        if email in want and project:
+            rows.append(_gcp_entry(email, project))
+    return _dedupe_gcp(rows)
+
+
+def _preview_target_names(qs: dict, settings: dict) -> list[str]:
+    """显式 target 覆盖设置里的 desktop_sync/full_sync；否则跟随设置。"""
+    raw = str(qs.get("target") or "").strip()
+    if raw:
+        return mod_targets.normalize_sync_targets(raw, full_sync=False)
+    targets_arg = ["desktop"] if settings.get("desktop_sync") else None
+    return mod_targets.normalize_sync_targets(
+        targets_arg, full_sync=bool(settings.get("full_sync")))
+
+
+def _backup_name_valid(name) -> bool:
+    if not isinstance(name, str) or not name or len(name) > 240:
+        return False
+    if name.startswith(".") or "/" in name or "\\" in name:
+        return False
+    if any(ord(ch) < 32 for ch in name):
+        return False
+    try:
+        if Path(name).name != name:
+            return False
+    except ValueError:
+        return False
+    return name.endswith(".tar.gz") or name.endswith(".tar.gz.enc")
 
 
 class UIHandler(http.server.BaseHTTPRequestHandler):
@@ -353,6 +414,64 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
             elif path.path == "/api/snapshots":
                 self._json({"ok": True, "dir": str(mod_vault.snapshot_dir()),
                             "snapshots": mod_vault.list_snapshots()})
+            elif path.path == "/api/backups":
+                self._json({"ok": True, "dir": str(mod_state.BACKUP_DIR),
+                            "keep": BACKUP_KEEP, "backups": mod_accounts.list_backups()})
+            elif path.path == "/api/gcp/status":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                needle = (qs.get("id") or qs.get("account") or "").strip()
+                with mod_util.file_lock():
+                    store = copy.deepcopy(mod_accounts.get_store())
+                target = mod_credentials.resolve_account(store, needle) if needle else None
+                self._json(mod_targets.gcp_status_payload(target))
+            elif path.path == "/api/switch/preview":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                needle = (qs.get("id") or qs.get("account") or "").strip()
+                if not needle:
+                    self._json({"error": "缺少账号 id"}, 400)
+                    return
+                with mod_util.file_lock():
+                    store = copy.deepcopy(mod_accounts.get_store())
+                target = mod_credentials.resolve_account(store, needle)
+                settings = mod_notify.load_settings(store)
+                try:
+                    target_names = _preview_target_names(qs, settings)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                keyring = bool(settings.get("keyring", True))
+                if "restart" in qs:
+                    restart = qs.get("restart") == "1"
+                else:
+                    restart = bool(settings.get("restart_after_switch"))
+                cred = target.get("credential") or {}
+                preflight = mod_preflight.run_preflight(
+                    store, target, restart=restart, sync=True, keyring=keyring,
+                    targets=target_names, full_sync=False)
+                self._json({
+                    "ok": True,
+                    "account": {
+                        "id": target.get("id"),
+                        "email": mod_accounts.account_email(target),
+                        "label": mod_accounts.account_label(target),
+                        "auth_method": mod_accounts.credential_auth_method(cred),
+                        "gcp_project": mod_accounts.account_project(target),
+                        "disabled": bool(target.get("disabled")),
+                        "requires_reauth": bool(target.get("requires_reauth")),
+                    },
+                    "targets": target_names,
+                    "restart": restart,
+                    "desktop": mod_targets.desktop_plan(),
+                    "settings": mod_targets.plan_gcp_settings(cred),
+                    "snapshot": {
+                        "dir": str(mod_vault.snapshot_dir()),
+                        "keep": mod_vault.SNAPSHOT_KEEP,
+                        "will_create": True,
+                        "count": len(mod_vault.list_snapshots()),
+                        "key_present": mod_vault.snapshot_key_path().is_file(),
+                    },
+                    "preflight": preflight,
+                })
             elif path.path == "/api/import/sources":
                 live_email = ""
                 live_unified = False
@@ -387,7 +506,11 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                         mod_accounts.save_store(store)
                     flow.forget()
                     acct = store["accounts"][aid]
-                    return self._json({"status": "ok", "email": mod_accounts.account_email(acct), "id": aid})
+                    return self._json({
+                        "status": "ok", "email": mod_accounts.account_email(acct), "id": aid,
+                        "gcp_project": mod_accounts.account_project(acct),
+                        "auth_method": mod_accounts.credential_auth_method(acct.get("credential") or {}),
+                    })
                 if status == "error":
                     flow.forget()
                     return self._json({"status": "error", "error": data.get("error")})
@@ -417,6 +540,19 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     return
             if path == "/api/switch":
                 payload = self._body()
+                raw_targets = payload.get("targets")
+                if raw_targets is not None and not isinstance(raw_targets, list):
+                    self._json({"error": "targets 必须是数组"}, 400)
+                    return
+                target_mode = payload.get("target")
+                if target_mode is not None and not isinstance(target_mode, str):
+                    self._json({"error": "target 必须是字符串"}, 400)
+                    return
+                if raw_targets is None and isinstance(target_mode, str) and target_mode.strip():
+                    raw_targets = target_mode.strip()
+                    explicit_targets = True
+                else:
+                    explicit_targets = raw_targets is not None
                 with mod_accounts.store_txn() as store:
                     settings = mod_notify.load_settings(store)
                     keyring = bool(payload["keyring"]) if "keyring" in payload else settings["keyring"]
@@ -424,18 +560,23 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     desktop_sync = (bool(payload["desktop_sync"]) if "desktop_sync" in payload
                                     else bool(settings.get("desktop_sync")))
                     restart = bool(payload["restart"]) if "restart" in payload else settings["restart_after_switch"]
-                    targets = payload.get("targets") if isinstance(payload.get("targets"), list) else None
-                    if targets is None:
+                    if explicit_targets:
+                        targets = raw_targets
+                        # UI 直接选目标时以所选目标为准；只有显式 full_sync 才额外叠加 IDE
+                        full_sync_arg = bool(payload["full_sync"]) if "full_sync" in payload else False
+                    else:
                         targets = ["desktop"] if desktop_sync else None
+                        full_sync_arg = full_sync
                     conv_hint = str(payload.get("conversation") or "").strip()
                     if not mod_state.CONV_ID_RE.match(conv_hint):
                         conv_hint = ""
                     # 凭据续期由官方 agy 在运行时处理；锁内只做本地凭据写入/库事务。
                     target = mod_switch.switch_to(payload.get("id", ""), store, verbose=False,
                                        do_refresh=False,
-                                       keyring=keyring, full_sync=full_sync, restart=restart,
+                                       keyring=keyring, full_sync=full_sync_arg, restart=restart,
                                        conversation=conv_hint, targets=targets)
                     mod_accounts.save_store(store)
+                    result_extra = mod_cli.switch_result_payload(target, store)
                 mod_conversations.audit_log("switch", id=target.get("id"), email=mod_accounts.account_email(target),
                           restarted=bool(target.get("_switch_restarted")))
                 mod_quota.verify_switch_async(mod_accounts.account_email(target))
@@ -474,7 +615,17 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True, "email": mod_accounts.account_email(target), "id": target["id"],
                             "verified": bool(target.get("_switch_verified")),
                             "warning": warn_text,
-                            "running": running_now, "restarted": rr, "resume": resume})
+                            "running": running_now, "restarted": rr, "resume": resume,
+                            "targets": result_extra.get("targets") or ["cli"],
+                            "files": result_extra.get("files") or [],
+                            "snapshot": result_extra.get("snapshot") or "",
+                            "snapshot_error": result_extra.get("snapshot_error") or "",
+                            "desktop": result_extra.get("desktop"),
+                            "ide_files": result_extra.get("ide_files") or [],
+                            "settings": result_extra.get("settings"),
+                            "keyring_verified": result_extra.get("keyring_verified"),
+                            "label": result_extra.get("label") or mod_accounts.account_label(target),
+                            "active": result_extra.get("active")})
             elif path == "/api/backup":
                 body = self._body()
                 encrypt = body.get("encrypt") is True
@@ -496,6 +647,68 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True, "path": str(out), "name": out.name,
                             "encrypted": encrypt,
                             "size": out.stat().st_size if out.exists() else 0})
+            elif path == "/api/backups/restore":
+                body = self._body()
+                name = body.get("name")
+                if not _backup_name_valid(name):
+                    self._json({"error": "备份文件名不合法"}, 400)
+                    return
+                base = mod_state.BACKUP_DIR.resolve()
+                raw_path = base / name
+                # 必须先是目录内的普通文件且不是符号链接，再做 resolve（resolve 会跟随链接）
+                if raw_path.is_symlink() or not raw_path.is_file():
+                    self._json({"error": "备份不存在"}, 404)
+                    return
+                candidate = raw_path.resolve()
+                if candidate.parent != base or not candidate.is_file():
+                    self._json({"error": "备份不存在"}, 404)
+                    return
+                if body.get("force") is not True:
+                    self._json({"error": "恢复备份会覆盖当前账号库，需要 force=true"}, 400)
+                    return
+                encrypted = name.endswith(".tar.gz.enc")
+                passphrase = body.get("passphrase")
+                if passphrase is not None and not isinstance(passphrase, str):
+                    self._json({"error": "口令必须是字符串"}, 400)
+                    return
+                if passphrase and len(passphrase) > 1024:
+                    self._json({"error": "口令过长"}, 400)
+                    return
+                if encrypted and not passphrase:
+                    self._json({"error": "加密备份需要口令"}, 400)
+                    return
+                if not encrypted and passphrase:
+                    self._json({"error": "未加密备份不要传口令"}, 400)
+                    return
+                try:
+                    blob = candidate.read_bytes()
+                except OSError:
+                    self._json({"error": "备份不存在"}, 404)
+                    return
+                looks_encrypted = mod_vault.is_encrypted_blob(blob)
+                if encrypted and not looks_encrypted:
+                    self._json({"error": "加密备份文件损坏或格式不匹配"}, 400)
+                    return
+                if not encrypted and looks_encrypted:
+                    self._json({"error": "备份内容与扩展名不匹配（这是加密文件）"}, 400)
+                    return
+                with mod_util.file_lock():
+                    info = mod_accounts.restore_config(
+                        str(candidate), force=True, passphrase=passphrase if encrypted else None)
+                mod_conversations.audit_log("backup_restore", name=name, encrypted=encrypted)
+                self._json({"ok": True, "name": name, "encrypted": bool(info.get("encrypted")),
+                            "restored": info["restored"], "safety_backup": info["safety_backup"]})
+            elif path == "/api/backups/prune":
+                body = self._body()
+                keep = body.get("keep", BACKUP_KEEP)
+                if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1 or keep > 1000:
+                    self._json({"error": "keep 必须是 1–1000 的整数"}, 400)
+                    return
+                with mod_util.file_lock():
+                    deleted = mod_accounts.prune_backup_archives(keep=keep)
+                mod_conversations.audit_log("backup_prune", keep=keep, deleted=len(deleted))
+                self._json({"ok": True, "deleted": len(deleted),
+                            "backups": mod_accounts.list_backups()})
             elif path == "/api/snapshots/restore":
                 body = self._body()
                 name = str(body.get("name") or "").strip()
@@ -776,10 +989,20 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     except ValueError as exc:
                         self._json({"error": str(exc)}, 400)
                         return
-                    self._json({"ok": True, **result})
+                    gcp_accounts = []
+                    for item in payload.get("accounts") or []:
+                        cred = item.get("credential") if isinstance(item, dict) else None
+                        if not isinstance(cred, dict) or not mod_accounts.credential_is_gcp(cred):
+                            continue
+                        email = str(item.get("email") or "").strip().lower()
+                        if not email:
+                            email = str(mod_accounts.account_claims(cred).get("email") or "").strip().lower()
+                        gcp_accounts.append(_gcp_entry(email, mod_accounts.credential_project(cred)))
+                    self._json({"ok": True, **result, "gcp_accounts": _dedupe_gcp(gcp_accounts)})
                     return
 
                 skipped: list[str] = []
+                batch_gcp: list[dict] = []
 
                 def _apply():
                     added = []
@@ -817,13 +1040,22 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                                 if not isinstance(cred, dict) or not isinstance(cred.get("token"), dict):
                                     continue
                                 aid = mod_accounts.upsert_live(store, cred, touch_active=False)
-                                added.append(mod_accounts.account_email(store["accounts"][aid]))
+                                acct = store["accounts"][aid]
+                                added.append(mod_accounts.account_email(acct))
+                                project = mod_accounts.account_project(acct)
+                                if project:
+                                    batch_gcp.append(_gcp_entry(mod_accounts.account_email(acct), project))
                         mod_accounts.save_store(store)
-                    return added
+                        if body.get("kind") == "batch":
+                            gcp_rows = _dedupe_gcp(batch_gcp)
+                        else:
+                            gcp_rows = _gcp_entries_from_store(store, added)
+                    return added, gcp_rows
 
-                added = _apply()
+                added, gcp_rows = _apply()
                 mod_conversations.audit_log("import", kind=body.get("kind") or "", added=len(added))
-                self._json({"ok": True, "added": added, "skipped": skipped})
+                self._json({"ok": True, "added": added, "skipped": skipped,
+                            "gcp_accounts": gcp_rows})
             elif path == "/api/add/complete":
                 body = self._body()
                 flow_id = str(body.get("flow") or "")

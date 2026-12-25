@@ -45,7 +45,7 @@ function renderSettings() {
         row(L('切号前预检', 'Preflight'), L('只读、不联网：账号状态 / 凭据可写 / 运行会话 / 同步目标', 'Read-only and offline: account state / writable credentials / running sessions / sync targets'), '<button class="am-btn-ghost" onclick="openPreflight()">' + L('运行预检', 'Run preflight') + '</button>') +
         row(L('网络 / 代理 / 地区诊断', 'Network / proxy / region diagnostics'), L('DNS / TCP / TLS 握手 + 本机日志扫描；不发 HTTP 请求、不带凭据', 'DNS / TCP / TLS handshakes + local log scan; no HTTP requests, no credentials'), '<button class="am-btn-ghost" onclick="openNetcheck()">' + L('开始诊断', 'Run diagnostics') + '</button>') +
         row(L('切号前自动快照', 'Encrypted pre-switch snapshots'), L('AES-256-GCM 加密，保留最近 30 份；可一键恢复（恢复前自动备份）', 'AES-256-GCM encrypted, newest 30 kept; one-click restore (backs up current data first)'), '<button class="am-btn-ghost" onclick="openSnapshots()">' + L('查看快照', 'View snapshots') + '</button>') +
-        row(L('备份账号库', 'Back up account store'), L('明文 tar.gz 或口令加密（AES-256-GCM）；加密备份可用 CLI restore 恢复', 'Plaintext tar.gz or passphrase-encrypted (AES-256-GCM); restore encrypted backups via CLI restore'), '<button class="am-btn-ghost" onclick="backupPlain(this)">' + L('明文备份', 'Plain backup') + '</button> <button class="am-btn-ghost" onclick="openEncryptedBackup()">' + L('加密备份…', 'Encrypted backup…') + '</button>') +
+        row(L('备份与恢复', 'Backup & restore'), L('备份列表、明文 / AES-256-GCM 口令加密备份、口令恢复与清理；恢复前自动安全备份，口令只经本地请求内存传递', 'Backup list, plaintext / AES-256-GCM passphrase-encrypted backups, passphrase restore and prune; a safety backup is made before restore and passphrases only travel in memory with the local request'), '<button class="am-btn-ghost" onclick="openBackups()">' + L('管理备份…', 'Manage backups…') + '</button> <button class="am-btn-ghost" onclick="openEncryptedBackup()">' + L('加密备份…', 'Encrypted backup…') + '</button>') +
       '</div>';
   } else if (SETTINGS_TAB === 'account') {
     body =
@@ -57,6 +57,9 @@ function renderSettings() {
         row('切换后自动结束旧 agy 会话', '让新账号立刻生效（会中断正在跑的会话）', toggle('restart_after_switch', '切换后自动结束旧 agy 会话')) +
         row('自动切号 / 账号轮换', '官方 Antigravity Terms 与 CLI 维护者明确禁止自动化账号轮换；agykeep 已移除该能力，请用账号卡片手动切换', '<span class="muted">不提供</span>') +
       '</div>' +
+      '<div class="am-panel" style="margin-top:12px"><div class="am-panel-h">' + icon('info') + '<span>' + L('账号模式与 settings.json', 'Account mode & settings.json') + '</span>' +
+        '<span class="sub-inline">' + L('只读预览', 'Read-only preview') + '</span></div>' +
+        '<div id="gcpPanel" class="empty">' + L('加载中…', 'Loading…') + '</div></div>' +
       '<div class="am-panel" style="margin-top:12px"><div class="am-panel-h">' + icon('swap') + '<span>账号库</span></div>' +
         row('账号数量', '已收进本地账号库的账号', UI_LANG === 'en' ? '<b>' + ((st.accounts || []).length) + '</b>' : '<b>' + ((st.accounts || []).length) + '</b> 个') +
         row('当前活跃账号', '切换/登录时记录的活跃账号', '<span>' + esc((st.active && (st.accounts || []).find(a => a.id === st.active) || {}).email || live.email || '—') + '</span>') +
@@ -103,6 +106,7 @@ function renderSettings() {
       '<div class="am-page-sub">修改即时保存 · 只有「关于」与版本信息是只读的</div></div>' +
       '<div class="am-head-actions"><span class="seg">' + tabs + '</span></div>' +
     '</div>' + body;
+  if (SETTINGS_TAB === 'account') loadGcpPanel();
   if (SETTINGS_TAB === 'advanced') loadProfilesPanel();
 }
 async function loadProfilesPanel() {

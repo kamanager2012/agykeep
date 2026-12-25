@@ -28,6 +28,7 @@ from . import state as mod_state
 from . import switch as mod_switch
 from . import usage_hours as mod_usage_hours
 from . import util as mod_util
+from . import vault as mod_vault
 
 
 
@@ -662,7 +663,27 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
                               tag="revert:%s:%s" % (reverted.get("expected"), reverted.get("ts")))
         except Exception:
             pass
+    try:
+        snap_rows = mod_vault.list_snapshots()
+    except Exception:
+        snap_rows = []
+    latest_snapshot = snap_rows[0] if snap_rows else None
+    last_switch = None
+    if last:
+        snap_path = str(last.get("snapshot") or "")
+        snap_name = Path(snap_path).name if snap_path else ""
+        snap_exists = any(row.get("name") == snap_name for row in snap_rows) or bool(
+            snap_path and Path(snap_path).is_file())
+        last_switch = {
+            "id": last.get("id") or "",
+            "email": last.get("email") or "",
+            "ts": last.get("ts") or 0,
+            "snapshot": snap_name,
+            "snapshot_exists": snap_exists,
+        }
     return {
+        "last_switch": last_switch,
+        "latest_snapshot": latest_snapshot,
         "agy_version": mod_quota.agy_version(),
         "storage": "file",
         "platform": mod_util.platform_tag(),

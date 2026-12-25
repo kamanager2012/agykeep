@@ -61,6 +61,56 @@ class FrontendEscapeContractTest(unittest.TestCase):
             self.assertNotRegex(src, r"onclick=.*esc\(")
             self.assertNotRegex(src, r"onchange=.*esc\(")
 
+    def test_p0_switch_confirm_target_picker_backup_and_gcp_contracts(self):
+        dash = (ROOT / "agykeep/web/js/40_dashboard.js").read_text("utf-8")
+        tools = (ROOT / "agykeep/web/js/75_tools.js").read_text("utf-8")
+        actions = (ROOT / "agykeep/web/js/80_actions.js").read_text("utf-8")
+        settings = (ROOT / "agykeep/web/js/70_settings.js").read_text("utf-8")
+        # 卡片 / 列表 / 详情都要有 cli|desktop|ide|all 目标选择
+        self.assertEqual(dash.count("switchTargetSelectHtml("), 3)
+        self.assertIn("switchTargetSelectHtml(defaultSwitchTarget(), true)", dash)
+        self.assertIn("switchTargetSelectHtml(defaultSwitchTarget(), false, 'detailTarget')", dash)
+        self.assertIn("switchFromDetail(", dash)
+        self.assertIn("id=\"detailGcp\"", dash)
+        self.assertIn("loadDetailGcp(a.id)", dash)
+        # 切号确认：先预览（快照/目标/桌面端/settings.json/预检），确认后才提交
+        self.assertIn("function openSwitchConfirm(id, opts)", tools)
+        self.assertIn("api('/api/switch/preview'", tools)
+        self.assertIn("function renderSwitchConfirm(r)", tools)
+        self.assertIn("function performSwitch(btn)", tools)
+        self.assertIn("postJSON('/api/switch', payload)", tools)
+        self.assertIn("if (p.restart) payload.restart = true;", tools)
+        self.assertIn("function showSwitchResult(r)", tools)
+        self.assertIn("r.snapshot_error", tools)
+        self.assertIn("settings.json", tools)
+        self.assertIn("r.warning", tools)
+        # 普通切换不再直接请求 /api/switch，而是进入确认框并保留下拉选择的目标
+        self.assertIn("function switchTo(id, btn, resume, restart, targetMode)", actions)
+        self.assertIn("openSwitchConfirm(id, {", actions)
+        self.assertNotIn("postJSON('/api/switch'", actions)
+        # 备份管理：列表、口令恢复、清理；口令输入仅内存且不写浏览器存储
+        self.assertIn("function openBackups()", tools)
+        self.assertIn("api('/api/backups')", tools)
+        self.assertIn("postJSON('/api/backups/restore', body)", tools)
+        self.assertIn("const body = { name: name, force: true };", tools)
+        self.assertIn("if (encrypted) body.passphrase = pw;", tools)
+        self.assertIn('id="brPw" type="password"', tools)
+        self.assertIn("postJSON('/api/backups/prune', { keep: keep })", tools)
+        self.assertNotIn("localStorage", tools)
+        self.assertNotIn("sessionStorage", tools)
+        # GCP 模式与 settings.json 预览、导入/添加后的明确提示
+        self.assertIn("function loadGcpPanel()", tools)
+        self.assertIn("function loadDetailGcp(id)", tools)
+        self.assertIn("api('/api/gcp/status')", tools)
+        self.assertIn("api('/api/gcp/status?id=' + encodeURIComponent(id))", tools)
+        self.assertIn("function showGcpImportNotice(rows)", tools)
+        self.assertEqual(actions.count("showGcpImportNotice(r.gcp_accounts)"), 2)
+        self.assertIn("if (r.gcp_project) showGcpImportNotice(", actions)
+        self.assertIn("id=\"gcpPanel\"", settings)
+        self.assertIn("loadGcpPanel();", settings)
+        self.assertIn("openBackups()", settings)
+        self.assertIn("openBackups()", tools)
+
 
 class AuditP1ContractTest(unittest.TestCase):
     def test_dashboard_health_and_export_contracts(self):

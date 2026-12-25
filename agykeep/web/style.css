@@ -227,6 +227,12 @@
   .acct .card-foot .acctchk{margin-right:2px}
   .acct .card-foot .icos{margin-left:auto}
   .icos{display:flex;gap:1px;flex:none;align-items:center}
+  .switch-wrap{display:inline-flex;align-items:center;gap:2px;flex:none}
+  .sw-target{height:23px;max-width:98px;padding:0 4px;border-radius:6px;border:1px solid var(--line);
+             background:var(--panel2);color:var(--muted);font-size:10.5px;cursor:pointer;outline:none;
+             font-family:inherit}
+  .sw-target.compact{max-width:66px}
+  .sw-target:hover,.sw-target:focus{border-color:var(--ring);color:var(--text)}
   .icos .switchbtn{width:auto;min-width:48px;padding:0 8px;font-size:11.5px;font-weight:600;
                    background:rgba(59,130,246,.16);color:#93c5fd}
   .icos .switchbtn:hover{background:rgba(59,130,246,.28);color:#dbeafe}

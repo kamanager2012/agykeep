@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 385](https://img.shields.io/badge/tests-385%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 405](https://img.shields.io/badge/tests-405%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -165,8 +165,12 @@ written back to the service.
   DNS, TCP and TLS handshakes plus local log scanning (**no HTTP requests, no credentials**);
   `agykeep pick` is a pure-stdlib terminal TUI picker; `agykeep use <account> --json` emits redacted
   JSON for scripts (without launching agy). The Web UI's Settings → General → Security & diagnostics
-  panel also provides preflight, network diagnostics, snapshot list/one-click restore, and plain or
-  passphrase-encrypted backups; account cards show a GCP badge and account details offer "Preflight".
+  panel provides preflight, network diagnostics, encrypted snapshots and backup management; account cards,
+  the list view and account details let you pick `cli|desktop|ide|all` next to the switch button, and the
+  pre-switch confirmation shows the upcoming snapshot, sync targets, `settings.json` action and preflight,
+  with a post-switch result summary (snapshot / sync / warnings). Cards and rows show a GCP badge; account
+  details and Settings → Account show the current mode and a read-only `settings.json` preview, and GCP
+  imports / official login additions show an explicit notice.
 - **Status line** — `agykeep statusline` can feed agy's statusLine.
 - **MCP** — expose account lookup, recommendation and quota queries to orchestrators such as
   Claude Code or Codex; no switching tool (switching is manual only). Not a proxy.
@@ -334,10 +338,10 @@ agykeep serve --open        # or just open a browser tab
 | Page | Contents |
 | --- | --- |
 | Dashboard | Account health ring, quota family cards, best-account picks (Gemini / Claude / balanced), current-account quota, conversation resume |
-| Accounts | Groups / tags / filters, card or list view, `⋯` & clickable-header sorting, >12 auto-pagination, switching, details (masked token, reveal/copy) |
+| Accounts | Groups / tags / filters, card or list view, `⋯` & clickable-header sorting, >12 auto-pagination, target picker (cli / desktop / ide / all) + pre-switch confirmation and result summary, details (GCP mode / settings.json preview / preflight) |
 | Request Logs | Per-request ledger (Request Logs / Providers / Models tabs): time / app / provider / model / cost / new input / output / cache hit / cache write / hit rate / speed / TTFT / duration / status code; filter by model, window and status, paginated, click a row for request details and a link back to the conversation, toggle columns |
 | Usage | Trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots |
-| Settings | General / Account / Advanced / About: language, official agy login & quota notes, parallel instances, backup and self-check |
+| Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
 The header toggles light/dark theme, Chinese/English, and the Mini quick-switcher; when agy is running you can restart its sessions from the header.
 
@@ -495,7 +499,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 385 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 405 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

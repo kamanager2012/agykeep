@@ -178,6 +178,22 @@ function renderDashboard() {
       '裸终端在原窗口退出后运行 <span class="mono">agy -c</span>。</div>'
     : '';
 
+  const ls = st.last_switch || {};
+  const latestSnap = st.latest_snapshot || null;
+  const snapPanel = latestSnap
+    ? '<div class="am-panel" style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+        '<span class="am-stat-ico green">' + icon('shield') + '</span>' +
+        '<div style="flex:1;min-width:200px;line-height:1.55">' +
+          '<div style="font-size:13px;font-weight:650">' + L('最近一次切号快照', 'Latest pre-switch snapshot') +
+            ' <span class="mono" style="font-weight:400;font-size:11.5px;color:var(--muted)">' + esc(latestSnap.name || '') + '</span></div>' +
+          '<div class="muted" style="font-size:11.5px">' + L('AES-256-GCM 加密 · ', 'AES-256-GCM encrypted · ') +
+            (latestSnap.modified ? esc(new Date(Number(latestSnap.modified) * 1000).toLocaleString()) + ' · ' : '') +
+            (ls.email ? L('上次切换到 ', 'last switched to ') + esc(ls.email) + ' · ' : '') +
+            L('恢复前会自动安全备份', 'a safety backup is created before restore') + '</div></div>' +
+        '<button class="am-btn-ghost" onclick="snapshotRestore(' + jsArg(latestSnap.name || '') + ', this)">' + L('恢复此快照', 'Restore snapshot') + '</button>' +
+        '<button class="am-btn-ghost" onclick="openSnapshots()">' + L('全部快照', 'All snapshots') + '</button>' +
+      '</div>'
+    : '';
   $('#page-dashboard').innerHTML = revertBanner +
     '<div class="am-dash-head">' +
       '<h1 class="am-hello">' + (UI_LANG === 'en' ? 'Hello, ' : '你好，') + '<span data-no-i18n>' + esc(greetingName) + '</span></h1>' +
@@ -188,6 +204,7 @@ function renderDashboard() {
       '</div>' +
     '</div>' +
     ecoPanel +
+    snapPanel +
     '<div class="am-2col" style="margin-top:12px">' + curPanel + recPanel + '</div>' +
     '<div class="am-2col" style="margin-top:12px">' +
       famCard('Gemini', 'green', 'sparkles') + famCard('Claude/GPT', 'cyan', 'gauge') + '</div>' +
@@ -466,7 +483,9 @@ function renderAccounts() {
       '<button class="icobtn" title="' + (a.disabled ? '启用此账号' : '停用此账号（不再参与推荐）') + '" data-id="' + esc(a.id) + '" data-off="' + (a.disabled ? '0' : '1') + '" onclick="toggleDisabledRow(this.dataset.id, this.dataset.off === \'1\', this);event.stopPropagation()">' + (a.disabled ? ICO.play : ICO.pause) + '</button>' +
       (a.is_live
         ? '<button class="icobtn switchbtn" disabled title="当前使用中">当前</button>'
-        : '<button class="icobtn switchbtn" title="切换到此账号" data-id="' + esc(a.id) + '" onclick="switchTo(this.dataset.id, this)">切换</button>') +
+        : '<span class="switch-wrap">' + switchTargetSelectHtml(defaultSwitchTarget(), true) +
+          '<button class="icobtn switchbtn" title="' + esc(L('切换到此账号（先确认目标与设置预览）', 'Switch to this account (preview targets & settings first)')) +
+          '" data-id="' + esc(a.id) + '" onclick="switchTo(this.dataset.id, this)">切换</button></span>') +
       '<button class="icobtn" title="复制切号命令" data-email="' + esc(a.email) + '" onclick="copySwitchCmd(this.dataset.email);event.stopPropagation()">' + ICO.copy + '</button>' +
       '<button class="icobtn"' + (manualOrderDisabled ? ' disabled' : '') + ' title="' + esc(manualOrderDisabled ? L('默认顺序下可调整', 'Available in default order') : '上移') + '" onclick="moveAccount(' + jsArg(a.id) + ', -1);event.stopPropagation()">↑</button>' +
       '<button class="icobtn"' + (manualOrderDisabled ? ' disabled' : '') + ' title="' + esc(manualOrderDisabled ? L('默认顺序下可调整', 'Available in default order') : '下移') + '" onclick="moveAccount(' + jsArg(a.id) + ', 1);event.stopPropagation()">↓</button>';
@@ -534,6 +553,7 @@ function renderAccounts() {
         '<div style="min-width:0"><div style="font-weight:600;display:flex;align-items:center;gap:6px" ' +
           'title="' + esc((a.plan || '') + ' · ' + (a.expires_text || '')) + '">' +
           esc(a.email) +
+          (a.gcp_project ? '<span class="pbadge" title="' + esc('GCP pay-as-you-go · ' + a.gcp_project) + '">GCP</span>' : '') +
           (a.is_live ? '<span class="tag live">当前</span>' : '') +
           (a.ineligible_reason ? '<span class="tag bad">403</span>' : '') +
           (!a.is_live && !a.ineligible_reason ? '<span class="tag ' + s.cls + '">' + s.text + '</span>' : '') +
@@ -546,7 +566,9 @@ function renderAccounts() {
         '<button class="icobtn" title="刷新此账号额度" data-id="' + esc(a.id) + '" onclick="refreshOne(this.dataset.id, this)">' + ICO.retry + '</button>' +
         '<button class="icobtn" title="' + (a.disabled ? '启用此账号' : '停用此账号') + '" data-id="' + esc(a.id) + '" data-off="' + (a.disabled ? '0' : '1') + '" onclick="toggleDisabledRow(this.dataset.id, this.dataset.off === \'1\', this)">' + (a.disabled ? ICO.play : ICO.pause) + '</button>' +
         (a.is_live ? '<button class="icobtn switchbtn" disabled title="当前使用中">当前</button>'
-          : '<button class="icobtn switchbtn" title="切换到此账号" data-id="' + esc(a.id) + '" onclick="switchTo(this.dataset.id, this)">切换</button>') +
+          : '<span class="switch-wrap">' + switchTargetSelectHtml(defaultSwitchTarget(), true) +
+            '<button class="icobtn switchbtn" title="' + esc(L('切换到此账号（先确认目标与设置预览）', 'Switch to this account (preview targets & settings first)')) +
+            '" data-id="' + esc(a.id) + '" onclick="switchTo(this.dataset.id, this)">切换</button></span>') +
         '<button class="icobtn" title="复制切号命令" data-email="' + esc(a.email) + '" onclick="copySwitchCmd(this.dataset.email)">' + ICO.copy + '</button>' +
         '<button class="icobtn"' + (manualOrderDisabled ? ' disabled' : '') + ' title="' + esc(manualOrderDisabled ? L('默认顺序下可调整', 'Available in default order') : '上移') + '" onclick="moveAccount(' + jsArg(a.id) + ', -1)">↑</button>' +
         '<button class="icobtn"' + (manualOrderDisabled ? ' disabled' : '') + ' title="' + esc(manualOrderDisabled ? L('默认顺序下可调整', 'Available in default order') : '下移') + '" onclick="moveAccount(' + jsArg(a.id) + ', 1)">↓</button>' +
@@ -567,7 +589,7 @@ function renderAccounts() {
     '<th style="width:34px;padding-left:14px"><input type="checkbox" class="acctchk" aria-label="全选账号" ' +
       (pageAccs.length && pageAccs.every(a => acctSel.has(a.id)) ? 'checked' : '') +
       ' onchange="selectAllAccts(this.checked)"></th><th>' + sortTh('email', '邮箱') + '</th>' +
-    '<th style="width:40%">' + sortTh('overall', '5H / 周配额') + '</th><th>' + sortTh('recent', '最后使用') + '</th><th style="width:120px">操作</th></tr></thead><tbody>' +
+    '<th style="width:40%">' + sortTh('overall', '5H / 周配额') + '</th><th>' + sortTh('recent', '最后使用') + '</th><th style="width:186px">操作</th></tr></thead><tbody>' +
     pageAccs.map(accountRow).join('') + '</tbody></table></div></div>'
     : emptyHTML;
   const sortItems = [
@@ -753,9 +775,9 @@ async function showDetail(id) {
     '<button class="close" style="margin-left:auto" onclick="closeModal()">关闭</button></h3>' +
     '<div class="kv">' +
     '<span>账号 ID</span><span class="mono">' + esc(a.id) + '</span>' +
-    '<span>' + L('账号模式', 'Account mode') + '</span><span>' + (a.gcp_project
-      ? 'GCP pay-as-you-go · <span class="mono">' + esc(a.gcp_project) + '</span>'
-      : 'consumer' + (UI_LANG === 'en' ? ' (subscription)' : '（订阅）')) + '</span>' +
+    '<span>' + L('账号模式', 'Account mode') + '</span><span>' +
+      (a.auth_method === 'gcp' ? '<span class="pbadge">GCP</span> ' : '') +
+      esc(gcpModeText(a.auth_method, a.gcp_project)) + '</span>' +
     '<span>套餐</span><span>' + esc(a.plan || '未知') + '</span>' +
     '<span>资格检测</span><span>已停用；以官方 agy 运行结果为准</span>' +
     '<span>凭据到期</span><span>' + esc(a.expires_text) + (a.expires_at ? '（' + new Date(a.expires_at * 1000).toLocaleString() + '）' : '') + '</span>' +
@@ -765,6 +787,7 @@ async function showDetail(id) {
     '<span>refresh token</span><span>' + (a.has_refresh_token ? '已保存' : '无') + '</span>' +
     '<span>最近调用</span><span>' + esc(a.calls ? a.calls.last_text : '无') + '</span>' +
     '</div>' +
+    '<div id="detailGcp" class="notice" style="margin-top:10px">' + L('正在读取 settings.json 预览…', 'Loading settings.json preview…') + '</div>' +
     (a.ineligible_reason ? '<div class="notice" style="border-color:#5b2525;color:var(--red)">' +
         '<b>不可用原因</b>（' + esc(a.ineligible_code || '未知') + '）<br>' +
         esc(shortInelig(a.ineligible_reason, a.ineligible_code)) + verifyBtn(a) + '</div>' : '') +
@@ -831,15 +854,22 @@ async function showDetail(id) {
       '<button onclick="saveOrganization(' + jsArg(a.id) + ')">保存分组/标签</button>' +
     '</div>' +
     '<div class="notice">停用的账号不再参与「最佳账号推荐」；切换仍可用（手动指定）。</div>' +
-    '<div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">' +
-      (a.is_live ? '' : '<button class="primary" onclick="closeModal();switchTo(' + jsArg(a.id) + ', null, true)">切换并续接</button>') +
-      ((a.is_live || !st.running_count) ? '' : '<button class="warn" title="会结束正在跑的 agy 会话：当前回合中断，随后在新账号下续接同一段对话" onclick="closeModal();switchTo(' + jsArg(a.id) + ', null, false, true)">切换并原地续接</button>') +
-      (a.is_live ? '' : '<button onclick="closeModal();switchTo(' + jsArg(a.id) + ')">仅切换</button>') +
+    (a.is_live ? '' :
+      '<div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '<span class="muted" style="font-size:12px">' + L('切号目标', 'Switch target') + '</span>' +
+        switchTargetSelectHtml(defaultSwitchTarget(), false, 'detailTarget') +
+        '<span class="muted" style="font-size:11px">' + L('点切换后会先显示快照、同步与 settings.json 预览', 'You will see snapshot, sync and settings.json preview before switching') + '</span>' +
+      '</div>') +
+    '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">' +
+      (a.is_live ? '' : '<button class="primary" onclick="switchFromDetail(' + jsArg(a.id) + ', true, false)">切换并续接</button>') +
+      ((a.is_live || !st.running_count) ? '' : '<button class="warn" title="会结束正在跑的 agy 会话：当前回合中断，随后在新账号下续接同一段对话" onclick="switchFromDetail(' + jsArg(a.id) + ', false, true)">切换并原地续接</button>') +
+      (a.is_live ? '' : '<button onclick="switchFromDetail(' + jsArg(a.id) + ', false, false)">仅切换</button>') +
       '<button onclick="openTerminal(\'\', this)">开新会话(本账号)</button>' +
       '<button onclick="closeModal();openPreflight(' + jsArg(a.id) + ')">' + L('切号前预检', 'Preflight') + '</button>' +
       '<button onclick="copyCmd(' + jsArg('agykeep use ' + shQuote(a.email) + ' -c') + ')">复制「切换并续接」命令</button>' +
       '<button onclick="closeModal();addAccount()">重新授权登录</button>' +
     '</div>');
+  loadDetailGcp(a.id);
 }
 function fallbackCopy(text) {
   const ta = document.createElement('textarea');

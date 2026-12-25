@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.2（P0：切号全链路可视化、界面直选目标、Web UI 备份恢复闭环与 GCP 预览）
+
+- **切号确认与结果明细**：Web UI 切号前先请求只读 `GET /api/switch/preview`，确认框展示目标账号/模式、本次 AES-256-GCM 加密快照（目录/当前份数/保留 30 份）、同步目标（CLI / 桌面端 / IDE / 全部，可当场改选并自动重新预览）、`settings.json` 写入/清理预览与预检结果；确认后才 `POST /api/switch`。结果弹窗展示快照文件名与路径、桌面端/IDE 同步明细、`settings.json` 写入/清理结果、钥匙串核对与警告；桌面端/IDE 同步失败仅告警，不阻断切号。
+- **目标选择与切换 API 语义**：账号卡片、列表与详情切换按钮旁直接提供 `cli|desktop|ide|all` 下拉；`/api/switch` 同时接受 `targets` 数组或 `target` 字符串，显式目标不再被设置里的 `full_sync` 追加 IDE（仅请求体显式传 `full_sync` 时叠加）；普通切换省略 `restart` 以沿用 `restart_after_switch` 设置，仅「原地续接」显式传 `restart:true`。响应补充 `targets` / `files` / `snapshot` / `snapshot_error` / `desktop` / `ide_files` / `settings` / `keyring_verified` 等脱敏字段。
+- **Web UI 备份 / 恢复 / 清理闭环**：新增 `GET /api/backups`、`POST /api/backups/restore`、`POST /api/backups/prune`。「设置 → 通用 → 安全与诊断」提供备份列表、明文 / 口令加密新建、口令恢复与清理。恢复只接受备份目录内非隐藏、非符号链接的 `.tar.gz` / `.tar.gz.enc` 普通文件（拒绝路径穿越，校验内容与扩展名匹配），要求显式 `force=true`，恢复前自动生成 `pre-restore-*.tar.gz` 安全备份；加密备份口令仅随本地请求内存传递，不落盘、不回显、不写日志，审计只记文件名与是否加密。
+- **GCP 模式预览与导入提示**：新增 `GET /api/gcp/status[?id=<id>]`，只读返回 live 模式、`settings.json` 摘要（只给 gcp 块 / modelProvider / 其余键数量，不泄露其他键值）与目标账号的 `plan_gcp_settings` 预览。「设置 → 账号」与账号详情展示当前 / 目标模式及 `settings.json` 切换前后变化；完整、批量与 live 导入返回 `gcp_accounts`，登录添加 `/api/add/poll` 返回 `gcp_project` / `auth_method`，UI 对 GCP 凭据给出明确提示。`targets.py` 抽出只读 `desktop_plan` / `read_settings_summary` / `plan_gcp_settings` / `gcp_status_payload`，同步与预览共用同一套判断。
+- **合规边界不变**：未新增反代 / 中转 / 云端同步 / 自动轮换；凭据不出本机、不改 agy 可执行文件；`netcheck` 仍仅 DNS/TCP/TLS 握手与本机日志扫描；GCP 严格按凭据 `auth_method=="gcp"` + `project_id` 判定；`settings.json` 总是清理 `modelProvider=="gemini"`，不写 `state.vscdb`。
+- **测试**：扩展 `tests/test_web_tools_api.py`（切号预览只读 / 目标 / 重启 / 未知输入、显式目标与结果脱敏、备份列表 / 明文与口令恢复 / 安全备份 / 路径与符号链接拒绝 / 口令不落响应与审计 / 清理、GCP 状态、导入与登录添加的 GCP 字段）、`tests/test_preflight_targets.py`（预览与同步一致性、状态摘要、桌面计划）、`tests/test_audit_followup.py`（前端静态契约）；全量 `405` 项测试通过。
+
 ### 1.6.1（Web UI 暴露安全与诊断能力：预检 / 网络诊断 / 快照恢复 / 加密备份 / GCP 标识）
 
 - **Web UI「设置 → 通用 → 安全与诊断」**：新增切号前预检（可选目标账号，只读不联网，带结果明细）、网络/代理/地区诊断（完整 TLS 握手或仅本地检查）、切号前加密快照列表与一键恢复、明文/口令加密备份入口；弹窗展示结果，中英双语。

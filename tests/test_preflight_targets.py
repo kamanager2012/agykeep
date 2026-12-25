@@ -391,6 +391,126 @@ class GcpAccountTest(TargetsCase):
         self.assertEqual(res["action"], "error")
         self.assertEqual(settings.read_text("utf-8"), original)
 
+    def test_plan_gcp_settings_matches_sync_for_all_modes(self):
+        settings = state.CLI_DIR / "settings.json"
+        consumer = _cred("a1@example.com", "rt-c", sub="sub-a1")
+        gcp = _cred("a1@example.com", "rt-g", sub="sub-a1",
+                    auth_method="gcp", project="proj-new", region="us")
+        no_project = {"auth_method": "gcp", "token": {}}
+        raw_invalid = "{broken"
+        scenarios = [
+            ("consumer-missing", consumer, None),
+            ("consumer-gemini-only", consumer, {"model": "x", "modelProvider": "Gemini"}),
+            ("consumer-gcp-and-gemini", consumer, {
+                "model": "x", "modelProvider": "gemini", "keep": 1,
+                "gcp": {"project": "old", "location": "global"}}),
+            ("gcp-set", gcp, {"model": "x", "other": 2,
+                              "gcp": {"project": "old", "location": "global"}}),
+            ("gcp-set-and-gemini", gcp, {
+                "model": "x", "modelProvider": "gemini",
+                "gcp": {"project": "old", "location": "global"}}),
+            ("gcp-already", gcp, {
+                "model": "x", "gcp": {"project": "proj-new", "location": "us"}}),
+            ("gcp-missing-project", no_project, {
+                "gcp": {"project": "keep", "location": "global"}}),
+            ("invalid-json", consumer, raw_invalid),
+        ]
+        keys = ("ok", "changed", "action", "path", "project", "location", "is_gcp",
+                "exists", "model_provider_removed", "gcp_removed", "gcp_set",
+                "error", "before", "after")
+        for name, cred, initial in scenarios:
+            with self.subTest(name=name):
+                if initial is None:
+                    if settings.exists():
+                        settings.unlink()
+                elif isinstance(initial, str):
+                    settings.write_text(initial, "utf-8")
+                else:
+                    settings.write_text(json.dumps(initial), "utf-8")
+                original = settings.read_bytes() if settings.exists() else None
+                plan = targets.plan_gcp_settings(cred)
+                # 预览必须只读
+                self.assertEqual(settings.read_bytes() if settings.exists() else None, original)
+                result = targets.sync_gcp_settings(cred)
+                for key in keys:
+                    self.assertEqual(result.get(key), plan.get(key), (name, key))
+                if not plan["changed"]:
+                    self.assertEqual(settings.read_bytes() if settings.exists() else None, original)
+                if plan["ok"] and plan["changed"]:
+                    doc = json.loads(settings.read_text("utf-8"))
+                    self.assertEqual(
+                        doc.get("gcp") if isinstance(doc.get("gcp"), dict) else None,
+                        plan["after"]["gcp"])
+                    self.assertEqual(doc.get("modelProvider") or "", plan["after"]["model_provider"])
+                    if initial is not None and not isinstance(initial, str):
+                        for keep_key in ("model", "keep", "other"):
+                            if keep_key in initial:
+                                self.assertEqual(doc.get(keep_key), initial[keep_key])
+
+    def test_gcp_status_payload_is_read_only_and_reports_live_target_plan(self):
+        settings = state.CLI_DIR / "settings.json"
+        settings.write_text(json.dumps({
+            "keep": 1, "modelProvider": "gemini",
+            "gcp": {"project": "old", "location": "global"}}), "utf-8")
+        before = settings.read_bytes()
+        payload = targets.gcp_status_payload()
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["live"]["email"], "a1@example.com")
+        self.assertEqual(payload["live"]["auth_method"], "consumer")
+        self.assertEqual(payload["live"]["gcp_project"], "")
+        self.assertEqual(payload["settings"]["path"], str(settings))
+        self.assertTrue(payload["settings"]["exists"])
+        self.assertEqual(payload["settings"]["gcp"], {"project": "old", "location": "global"})
+        self.assertEqual(payload["settings"]["model_provider"], "gemini")
+        self.assertTrue(payload["settings"]["model_provider_conflict"])
+        self.assertEqual(payload["settings"]["other_keys"], 1)
+        self.assertIsNone(payload["target"])
+        self.assertIsNone(payload["plan"])
+
+        store = agy.get_store()
+        aid = accounts.upsert_live(store, _cred(
+            "gcp@example.com", "rt-g", sub="sub-g", auth_method="gcp",
+            project="proj-status", region="eu"), touch_active=False)
+        target = store["accounts"][aid]
+        payload2 = targets.gcp_status_payload(target)
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertEqual(payload2["target"]["id"], aid)
+        self.assertEqual(payload2["target"]["auth_method"], "gcp")
+        self.assertEqual(payload2["target"]["gcp_project"], "proj-status")
+        self.assertEqual(payload2["plan"]["action"], "set")
+        self.assertEqual(payload2["plan"]["after"]["gcp"],
+                         {"project": "proj-status", "location": "eu"})
+        self.assertTrue(payload2["plan"]["model_provider_removed"])
+
+        settings.write_text("{not json", "utf-8")
+        payload3 = targets.gcp_status_payload(target)
+        self.assertTrue(payload3["settings"]["exists"])
+        self.assertIn("无法解析", payload3["settings"]["error"])
+        self.assertFalse(payload3["plan"]["ok"])
+        self.assertEqual(payload3["plan"]["action"], "error")
+        self.assertEqual(settings.read_text("utf-8"), "{not json")
+
+        settings.unlink()
+        payload4 = targets.gcp_status_payload()
+        self.assertFalse(payload4["settings"]["exists"])
+        self.assertIsNone(payload4["settings"]["gcp"])
+        self.assertEqual(payload4["settings"]["error"], "")
+
+    def test_desktop_plan_lists_dirs_storage_and_scope_without_changes(self):
+        self.desktop.mkdir(parents=True)
+        storage = self.desktop / "app_storage.json"
+        storage.write_text('{"k": 1}', "utf-8")
+        scope = self.desktop / "credential-user-scope"
+        scope.write_text("scope", "utf-8")
+        plan = targets.desktop_plan()
+        self.assertTrue(plan["available"])
+        self.assertEqual(plan["dirs"], [str(self.desktop)])
+        self.assertEqual(plan["app_storage"], [str(storage)])
+        self.assertEqual(plan["scope_files"], [str(scope)])
+        self.assertEqual(storage.read_text("utf-8"), '{"k": 1}')
+        self.assertEqual(scope.read_text("utf-8"), "scope")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
