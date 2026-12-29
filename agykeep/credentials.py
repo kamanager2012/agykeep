@@ -831,9 +831,13 @@ def conversation_cwd(cid: str) -> str:
 
 
 
-def capture_live(store: dict, silent: bool = True) -> str | None:
+_LIVE_CRED_UNSET = object()
+
+
+def capture_live(store: dict, silent: bool = True, cred=_LIVE_CRED_UNSET) -> str | None:
     """把 agy 当前的 live 凭据收回账号库（切走前必做，否则 agy 刷新出的新 token 会丢）。"""
-    cred = mod_accounts.read_live_credential()
+    if cred is _LIVE_CRED_UNSET:
+        cred = mod_accounts.read_live_credential()
     if not cred:
         return None
     aid = mod_accounts.upsert_live(store, cred, touch_active=True)

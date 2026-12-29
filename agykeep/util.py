@@ -158,11 +158,16 @@ def file_lock():
     depth = getattr(mod_state._LOCK_STATE, "depth", 0)
     if depth == 0:
         mod_state._LOCK_GUARD.acquire()
-        fd = os.open(mod_state.LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fd = os.open(mod_state.LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except BaseException:
+                os.close(fd)
+                raise
         except BaseException:
-            os.close(fd)
+            # 打开锁文件失败（只读文件系统、权限、路径异常等）也必须归还
+            # 进程内 RLock，否则后续所有 /api/state、切号等加锁请求会永久卡死。
             mod_state._LOCK_GUARD.release()
             raise
         mod_state._LOCK_STATE.fd = fd
@@ -175,10 +180,14 @@ def file_lock():
             fd = mod_state._LOCK_STATE.fd
             mod_state._LOCK_STATE.fd = None
             try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                if fd is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
             finally:
-                os.close(fd)
-                mod_state._LOCK_GUARD.release()
+                try:
+                    if fd is not None:
+                        os.close(fd)
+                finally:
+                    mod_state._LOCK_GUARD.release()
 
 
 

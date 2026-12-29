@@ -979,5 +979,24 @@ class StatePayloadGcpTest(unittest.TestCase):
         self.assertEqual(rows["a2"]["auth_method"], "gcp")
 
 
+class StateLiveReadTest(WebToolsBase):
+    def test_state_reads_live_credential_only_once_per_poll(self):
+        with mock.patch.object(accounts, "read_live_credential",
+                               wraps=accounts.read_live_credential) as spy:
+            status, data, _ = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["live"]["email"], "a1@example.com")
+        self.assertEqual(spy.call_count, 1)
+
+    def test_state_reads_missing_live_credential_only_once_per_poll(self):
+        state.LIVE_TOKEN.unlink()
+        with mock.patch.object(accounts, "read_live_credential",
+                               wraps=accounts.read_live_credential) as spy:
+            status, data, _ = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["live"]["known"])
+        self.assertEqual(spy.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

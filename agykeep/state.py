@@ -17,7 +17,7 @@ import time
 
 from pathlib import Path
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 
 STARTED_AT = time.time()
 

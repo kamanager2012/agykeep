@@ -234,13 +234,17 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 with mod_util.file_lock():
                     before = copy.deepcopy(mod_accounts.get_store())
                     working = copy.deepcopy(before)
-                    mod_credentials.capture_live(working)
+                    # live 凭据只读一次：捕获账号库与渲染状态共用同一份快照，
+                    # 未登录（文件缺失）时避免每次 /api/state 轮询重复等待重试。
+                    live_cred = mod_accounts.read_live_credential()
+                    mod_credentials.capture_live(working, cred=live_cred)
                     if working != before:          # live 无变化时不再每次轮询都重写账号库
                         mod_accounts.save_store(working)
                     # state_payload 会遍历账号并触发额度/会话逻辑；锁外继续用共享 dict
                     # 会与并发写事务交错，改为锁内快照后再渲染。
                     snapshot = copy.deepcopy(working)
-                payload = mod_conversations.state_payload(snapshot, force_quota=force)
+                payload = mod_conversations.state_payload(
+                    snapshot, force_quota=force, live_cred=live_cred)
                 payload["app_version"] = mod_state.VERSION
                 self._json(payload)
             elif path.path == "/api/calls":

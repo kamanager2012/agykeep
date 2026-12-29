@@ -123,6 +123,27 @@ class QuotaCacheAtomicTest(IsolatedCase):
                 agy._quota_cache.clear()
 
 
+class FileLockFailureTest(IsolatedCase):
+    def test_open_failure_releases_guard_and_does_not_wedge_later_locks(self):
+        # LOCK_PATH 是目录时 os.open 会失败；守护锁必须归还，否则同进程后续所有
+        # file_lock（/api/state、切号、备份等）都会永久阻塞。
+        bad = self.tmp / "lock-is-a-directory"
+        bad.mkdir()
+        agy.LOCK_PATH = bad
+        with self.assertRaises(OSError):
+            with agy.file_lock():
+                pass
+        got = agy._LOCK_GUARD.acquire(timeout=0.5)
+        self.assertTrue(got)
+        if got:
+            agy._LOCK_GUARD.release()
+        self.assertEqual(getattr(agy._LOCK_STATE, "depth", 0), 0)
+        agy.LOCK_PATH = self.tmp / "lock"
+        with agy.file_lock():
+            self.assertEqual(getattr(agy._LOCK_STATE, "depth", 0), 1)
+        self.assertEqual(getattr(agy._LOCK_STATE, "depth", 0), 0)
+
+
 class StatePollWriteTest(IsolatedCase):
     """GET /api/state 在 live 凭据无变化时不应重写账号库。"""
 

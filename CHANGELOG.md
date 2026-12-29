@@ -5,6 +5,12 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.3（稳定性与热路径优化：修复文件锁异常泄漏、`/api/state` 单次读取 live 凭据）
+
+- **修复 `file_lock()` 异常泄漏**：打开锁文件失败（只读文件系统、权限不足、路径异常等）时会泄漏进程内 `RLock`，导致同进程后续所有加锁操作（`/api/state`、切号、备份、登录流程等）永久阻塞；现在 `os.open` / `flock` / 解锁 / 关闭任一步异常都会归还守护锁。此前只读配置目录下可触发 43 个 HTTP 测试连环超时（405 项耗时约 350 秒），修复后全量 408 项约 31 秒通过。
+- **`/api/state` 轮询去重**：一次轮询只读取一次 live 凭据，复用于 `capture_live` 与 `state_payload`（新增可选 `cred` / `live_cred` 参数，保持旧调用兼容）；未登录时不再在同一请求内重复等待凭据读取重试窗口。
+- **测试**：新增文件锁打开失败不锁死的回归用例与 `/api/state` 单次读取 live 凭据断言；全量 `408` 项测试通过。
+
 ### 1.6.2（P0：切号全链路可视化、界面直选目标、Web UI 备份恢复闭环与 GCP 预览）
 
 - **切号确认与结果明细**：Web UI 切号前先请求只读 `GET /api/switch/preview`，确认框展示目标账号/模式、本次 AES-256-GCM 加密快照（目录/当前份数/保留 30 份）、同步目标（CLI / 桌面端 / IDE / 全部，可当场改选并自动重新预览）、`settings.json` 写入/清理预览与预检结果；确认后才 `POST /api/switch`。结果弹窗展示快照文件名与路径、桌面端/IDE 同步明细、`settings.json` 写入/清理结果、钥匙串核对与警告；桌面端/IDE 同步失败仅告警，不阻断切号。

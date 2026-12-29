@@ -563,7 +563,11 @@ def restart_agy_daemon() -> dict:
 
 
 
-def state_payload(store: dict, force_quota: bool = False, allow_background: bool = True) -> dict:
+_LIVE_CRED_UNSET = object()
+
+
+def state_payload(store: dict, force_quota: bool = False, allow_background: bool = True,
+                  live_cred=_LIVE_CRED_UNSET) -> dict:
     if not store["accounts"]:
         quotas, quota_pending = {}, False
     elif force_quota:
@@ -578,7 +582,10 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
     except Exception as exc:
         _note_error("reconcile", exc)
     burn = mod_quota_stats.quota_burn()
-    live = mod_accounts.read_live_credential()
+    # 服务端 /api/state 可把已读取的 live 凭据传入，避免一次轮询里重复读
+    # （未登录时每次读取会等待重试窗口，重复读取会放大延迟）。
+    live = (mod_accounts.read_live_credential()
+            if live_cred is _LIVE_CRED_UNSET else live_cred)
     live_claims = mod_accounts.account_claims(live) if live else {}
     live_email = live_claims.get("email") or ""
     live_token = ((live or {}).get("token") or {}).get("access_token") or ""
