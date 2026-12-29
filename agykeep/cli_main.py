@@ -155,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = _subparser(sub,"conv", help="阅读某个 agy 会话的内容（默认最近一次）")
     sp.add_argument("conversation", nargs="?", help="完整 ID / 前缀（默认最近一次）")
     sp.add_argument("--limit", type=int, default=120, help="最多显示多少条消息（默认 120）")
+    sp.add_argument("--md", action="store_true", help="输出 Markdown（便于复制/归档）")
     sp.add_argument("--json", action="store_true", help="输出 JSON")
     sp.set_defaults(func=mod_cli.cmd_conv)
 

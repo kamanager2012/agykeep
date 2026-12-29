@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.8.0（会话阅读增强：轮次折叠、对话大纲、改动/失败标记、Markdown 导出与项目分组）
+
+- **轮次折叠**：会话阅读器把每轮「用户提问 + 后续助手/工具/错误」折成可展开的摘要，显示消息数、工具调用数、改动文件数与失败数；失败步骤与含失败的轮次标红（含失败图标）。改动文件只统计 `edit_file` / `write_file` / `write_to_file` / `create_file` / `delete_file` / `replace_file_content` / `multi_replace_file_content` / `edit_notebook` / `apply_patch` 等显式编辑工具（从参数 `Path` 或补丁头提取路径，只读工具不误算）。
+- **对话大纲与视图切换**：阅读弹窗右侧新增对话大纲（按轮列提问摘要，失败轮带红点），点击展开并滚动到对应轮次；工具栏支持「全部 / 对话 / 改动」三种视图、消息关键字过滤（自动展开命中轮次并淡化未命中大纲项）、展开/折叠全部与加载更早消息；窄屏隐藏大纲、单列显示。
+- **Markdown 复制 / 导出与 CLI**：当前会话可一键复制 Markdown 或下载 `.md`；新增 `GET /api/conversation/export?id=<ID>&lang=zh|en`（回环 + 会话令牌，完整分页读取最近最多 4000 条消息，响应 `text/markdown` 附件，审计记录 `conversation_export` 只记会话 ID / 语言 / 条数 / 是否截断）；CLI 新增 `agykeep conv <ID> --md`（同样支持 `--lang en`）。导出包含轮次标题、工具调用命令、改动文件、失败标记与 `agy --conversation <ID>` 续接命令。
+- **会话列表分组与搜索**：`/api/conversations` 的每行新增 `workspace`（从 `conversation_summaries.workspace_uris` 解析首个 `file://` 工作区，旧库无该列时自动降级为空）；列表弹窗支持「按时间」（今天 / 昨天 / 近 7 天 / 近 30 天 / 更早，五档）或「按项目」（工作区目录，未记录归入「未记录工作区」）分组，并可搜索标题 / 会话 ID / 工作区；每行保留「阅读 / 开新会话 / 复制命令」。
+- **解析与稳定性**：会话步骤解析补齐失败状态（status=7 / `error_details` / 错误文本 `.31.2` / 错误步骤 type 17）与错误文本兜底；`has_more` 改为只在确实存在更早的可解析消息步骤时为真，不再因更早的系统/生成步骤误显示「加载更早的消息」；`read_conversation_all` 分页聚合、`group_conversation_rounds` 轮次统计、`conversation_markdown` 中英双语输出。
+- **测试与演示数据**：新增 / 扩展 `tests/test_conversation_reader.py`（失败与改动文件解析、轮次统计、中英文 Markdown、全量分页与截断、旧步骤不触发 has_more、工作区列表、CLI `--md`）、`tests/test_web_tools_api.py`（导出接口附件 / 语言 / 审计 / 校验 / 鉴权）与前端契约断言；`tools/demo_env.py` 生成带两轮对话、编辑/失败步骤与工作区的合成会话库，供截图与本地验证。全量 `510` 项测试通过。
+
 ### 1.7.6（页面居中 1440px 容器，侧栏不再贴屏幕左边缘）
 
 - 应用外壳改为 `max-width:1440px` 居中容器（左右 24px 留白，≤1100px 收窄为 16px）；侧栏从 `position:fixed` 改为容器内 `position:sticky`，宽屏（如 1920px）下侧栏 + 内容整体居中，不再固定在屏幕最左侧，1440px 下两侧各留 24px 边距。折叠栏（68px）与移动端抽屉（≤900px 全宽、fixed 滑出）保持原有行为；迷你速切窗口恢复全宽居中。

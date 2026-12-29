@@ -512,6 +512,13 @@ def cmd_conv(args) -> int:
             raise SystemExit("找不到会话: " + target)
         target = hit[0]["id"]
     limit = max(10, min(400, int(getattr(args, "limit", 120) or 120)))
+    if getattr(args, "md", False):
+        data = mod_conversations.read_conversation_all(target)
+        if not data.get("ok"):
+            raise SystemExit(data.get("error") or "读取失败")
+        lang = "en" if mod_state.CLI_LANG == "en" else "zh"
+        print(mod_conversations.conversation_markdown(data, lang=lang), end="")
+        return 0
     data = mod_conversations.read_conversation(target, limit=limit)
     if not data.get("ok"):
         raise SystemExit(data.get("error") or "读取失败")

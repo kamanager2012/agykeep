@@ -468,6 +468,24 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     # 与 token / add-poll 等路由保持一致：资源不存在返回 404
                     return self._json(data, 404)
                 self._json(data)
+            elif path.path == "/api/conversation/export":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                cid = (qs.get("id") or "").strip()
+                if not cid:
+                    return self._json({"ok": False, "error": "缺少 id"}, 400)
+                lang = "en" if (qs.get("lang") or "").strip().lower() == "en" else "zh"
+                data = mod_conversations.read_conversation_all(cid)
+                if not data.get("ok"):
+                    return self._json(data, 404)
+                text = mod_conversations.conversation_markdown(data, lang=lang)
+                mod_conversations.audit_log(
+                    "conversation_export", id=cid, language=lang,
+                    messages=len(data.get("messages") or []),
+                    truncated=bool(data.get("has_more") or data.get("truncated")))
+                filename = "agykeep-conversation-%s.md" % (cid[:8] or "export")
+                self._send(200, text.encode("utf-8"), "text/markdown; charset=utf-8",
+                           extra_headers={"Content-Disposition":
+                                          'attachment; filename="%s"' % filename})
             elif path.path == "/api/profiles":
                 self._json({"ok": True, "profiles": mod_profiles.profile_list()})
             elif path.path == "/api/agy/daemon":

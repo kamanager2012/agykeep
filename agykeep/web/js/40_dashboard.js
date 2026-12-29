@@ -896,12 +896,12 @@ async function showDetail(id) {
     '</div>');
   loadDetailGcp(a.id);
 }
-function fallbackCopy(text) {
+function fallbackCopy(text, note) {
   const ta = document.createElement('textarea');
   ta.value = text;
   document.body.appendChild(ta);
   ta.select();
-  try { document.execCommand('copy'); toast('已复制：' + text); }
+  try { document.execCommand('copy'); toast(note || ('已复制：' + text)); }
   catch (e) { toast('复制失败，请手动复制：' + text, true); }
   document.body.removeChild(ta);
 }
@@ -910,46 +910,249 @@ function copyCmd(text) {
     navigator.clipboard.writeText(text).then(() => toast('已复制：' + text), () => fallbackCopy(text));
   } else { fallbackCopy(text); }
 }
+let CONV_STATE = null;
+let CONV_LIST = { rows: [], group: 'time', q: '' };
+
+function convBaseName(path) {
+  const s = String(path || '').replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return i >= 0 ? (s.slice(i + 1) || s) : s;
+}
+
+function convRoundTitle(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i].trim();
+    if (s) return s.length > 80 ? s.slice(0, 79) + '…' : s;
+  }
+  return '';
+}
+
+function convGroupRounds(messages) {
+  const rounds = [];
+  let cur = null;
+  (messages || []).forEach((msg, i) => {
+    const role = msg.role || 'assistant';
+    if (role === 'user' || cur === null) {
+      cur = {
+        round: rounds.length + 1,
+        key: String(msg.idx !== undefined && msg.idx !== null ? msg.idx : i),
+        title: role === 'user' ? convRoundTitle(msg.text) : '',
+        hasUser: role === 'user',
+        first: i, last: i, messages: 0, tools: 0, files: [], failed: 0
+      };
+      rounds.push(cur);
+    }
+    cur.last = i;
+    cur.messages += 1;
+    if (role === 'assistant' && msg.tool) cur.tools += 1;
+    (msg.files || []).forEach(f => { if (cur.files.indexOf(f) < 0) cur.files.push(f); });
+    if (msg.failed || role === 'error') cur.failed += 1;
+  });
+  return rounds;
+}
+
 async function showConversations() {
   try {
-    const r = await api('/api/conversations?limit=30');
-    const rows = (r.conversations || []).map(c =>
-      '<tr><td class="mono">' + esc(c.short) + '</td><td data-no-i18n>' + esc(c.title || '') + '</td><td>' + c.steps +
-      '</td><td>' + esc(c.modified_text) + '</td><td><button onclick="openConversation(' + jsArg(c.id) + ')">阅读</button> ' +
-      '<button onclick="openTerminal(' + jsArg(c.id) + ')">开新会话</button> ' +
-      '<button onclick="copyCmd(' + jsArg('agy --conversation ' + shQuote(c.id)) + ')">复制命令</button></td></tr>').join('');
-    $('#modal-root').innerHTML = '<div class="overlay" onclick="if(event.target===this)closeModal()">' +
-      '<div class="modal" role="dialog" aria-modal="true"><button class="close" onclick="closeModal()">✕</button>' +
-      '<h3>agy 本地对话（' + (r.conversations || []).length + '）</h3>' +
-      '<div class="notice" style="margin-top:0">历史保存在 <span class="mono">conversations/&lt;ID&gt;.db</span>，与账号无关；' +
-      '切到新账号后运行复制的命令即可继续该对话（最近一次也可用 <span class="mono">agy -c</span>）。</div>' +
-      '<table><thead><tr><th>ID</th><th>标题</th><th>步数</th><th>最后活跃</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      '</div></div>';
-  } catch (e) { toast('读取对话失败：' + e.message, true); }
+    const r = await api('/api/conversations?limit=60');
+    CONV_LIST.rows = r.conversations || [];
+    CONV_LIST.q = '';
+    renderConversationListModal();
+  } catch (e) { toast(L('读取对话失败：', 'Failed to load conversations: ') + e.message, true); }
 }
-let CONV_STATE = null;
+
+function renderConversationListModal() {
+  const rows = CONV_LIST.rows || [];
+  const notice = UI_LANG === 'en'
+    ? 'History is stored in <span class="mono">conversations/&lt;ID&gt;.db</span>, independent of accounts; after switching, run the copied command under the new account to continue (or <span class="mono">agy -c</span> for the latest one).'
+    : '历史保存在 <span class="mono">conversations/&lt;ID&gt;.db</span>，与账号无关；切到新账号后运行复制的命令即可继续该对话（最近一次也可用 <span class="mono">agy -c</span>）。';
+  $('#modal-root').innerHTML = '<div class="overlay" onclick="if(event.target===this)closeModal()">' +
+    '<div class="modal convlist" role="dialog" aria-modal="true"><button class="close" onclick="closeModal()">✕</button>' +
+    '<h3>' + esc(L('agy 本地对话', 'Local agy conversations')) + ' <span class="sub">' + rows.length + '</span></h3>' +
+    '<div class="notice" style="margin-top:0">' + notice + '</div>' +
+    '<div class="conv-list-bar">' +
+      '<div class="conv-views conv-list-group">' +
+        '<button class="conv-vbtn' + (CONV_LIST.group === 'time' ? ' on' : '') + '" data-group="time" onclick="setConvListGroup(\'time\')">' +
+          esc(L('按时间', 'By time')) + '</button>' +
+        '<button class="conv-vbtn' + (CONV_LIST.group === 'project' ? ' on' : '') + '" data-group="project" onclick="setConvListGroup(\'project\')">' +
+          esc(L('按项目', 'By project')) + '</button>' +
+      '</div>' +
+      '<div class="conv-search"><input id="convListFilter" value="' + esc(CONV_LIST.q || '') + '" placeholder="' + esc(L('搜索标题 / 会话 ID / 工作区', 'Search title / session ID / workspace')) + '" oninput="setConvListFilter(this.value)"></div>' +
+    '</div>' +
+    '<div class="conv-list-scroll" id="convListBody"></div>' +
+    '</div></div>';
+  renderConversationListBody();
+}
+
+function convListBuckets(rows) {
+  const q = (CONV_LIST.q || '').trim().toLowerCase();
+  const filtered = (rows || []).filter(c => !q ||
+    ((c.title || '') + ' ' + (c.id || '') + ' ' + (c.workspace || '')).toLowerCase().includes(q));
+  const groups = [];
+  if (CONV_LIST.group === 'project') {
+    const map = new Map();
+    filtered.forEach(c => {
+      const ws = c.workspace || '';
+      const key = ws || '__none__';
+      if (!map.has(key)) {
+        map.set(key, {
+          key: key,
+          title: ws ? convBaseName(ws) : L('未记录工作区', 'No workspace recorded'),
+          sub: ws || '',
+          rows: []
+        });
+      }
+      map.get(key).rows.push(c);
+    });
+    Array.from(map.values()).forEach(g => groups.push(g));
+    return groups;
+  }
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  const defs = [
+    [L('今天', 'Today'), startToday],
+    [L('昨天', 'Yesterday'), startToday - 86400],
+    [L('近 7 天', 'Last 7 days'), startToday - 7 * 86400],
+    [L('近 30 天', 'Last 30 days'), startToday - 30 * 86400],
+    [L('更早', 'Earlier'), -Infinity]
+  ];
+  const buckets = defs.map(d => ({ title: d[0], sub: '', rows: [] }));
+  filtered.forEach(c => {
+    const ts = Number(c.modified || 0);
+    let bi = defs.length - 1;
+    for (let i = 0; i < defs.length; i++) {
+      if (ts >= defs[i][1]) { bi = i; break; }
+    }
+    buckets[bi].rows.push(c);
+  });
+  buckets.forEach(b => { if (b.rows.length) groups.push(b); });
+  return groups;
+}
+
+function renderConversationListBody() {
+  const body = $('#convListBody');
+  if (!body) return;
+  const rows = CONV_LIST.rows || [];
+  const groups = convListBuckets(rows);
+  if (!groups.length) {
+    body.innerHTML = '<div class="empty">' +
+      esc(rows.length ? L('没有匹配的对话', 'No matching conversations') : L('没有找到本地对话历史', 'No local conversation history found')) +
+      '</div>';
+    return;
+  }
+  body.innerHTML = groups.map(g => {
+    const head = '<div class="conv-group-h"><span data-no-i18n>' + esc(g.title || '') + '</span>' +
+      (g.sub ? '<span class="conv-group-p mono" data-no-i18n>' + esc(g.sub) + '</span>' : '') +
+      '<span class="n">' + g.rows.length + '</span></div>';
+    const items = g.rows.map(c => {
+      const title = c.title || L('(无标题)', '(Untitled)');
+      const meta = '<span class="mono">' + esc(c.short) + '</span> · ' +
+        esc(UI_LANG === 'en' ? ((c.steps || 0) + ' steps') : ((c.steps || 0) + ' 步')) +
+        (c.modified_text ? ' · ' + esc(c.modified_text) : '') +
+        (c.workspace ? ' · <span class="mono" data-no-i18n>' + esc(c.workspace) + '</span>' : '');
+      return '<div class="conv-lrow"><div class="clr-main">' +
+        '<div class="clr-t" data-no-i18n>' + esc(title) + '</div>' +
+        '<div class="clr-d">' + meta + '</div></div>' +
+        '<div class="clr-act">' +
+          '<button onclick="openConversation(' + jsArg(c.id) + ')">' +
+            esc(L('阅读', 'Read')) + '</button>' +
+          '<button onclick="openTerminal(' + jsArg(c.id) + ', this)">' +
+            esc(L('开新会话', 'New session')) + '</button>' +
+          '<button onclick="copyCmd(' + jsArg('agy --conversation ' + shQuote(c.id)) + ')">' +
+            esc(L('复制命令', 'Copy command')) + '</button>' +
+        '</div></div>';
+    }).join('');
+    return head + items;
+  }).join('');
+}
+
+function setConvListGroup(group) {
+  CONV_LIST.group = group === 'project' ? 'project' : 'time';
+  $$('.conv-list-group .conv-vbtn').forEach(b => b.classList.toggle('on', b.dataset.group === CONV_LIST.group));
+  renderConversationListBody();
+}
+
+function setConvListFilter(value) {
+  CONV_LIST.q = value || '';
+  renderConversationListBody();
+}
 
 async function openConversation(id, before) {
   try {
     const q = '/api/conversation?id=' + encodeURIComponent(id) + (before ? '&before=' + before : '') + '&limit=120';
     const r = await api(q);
-    if (!r.ok) { toast(r.error || '读取失败', true); return; }
+    if (!r.ok) { toast(r.error || L('读取失败', 'Load failed'), true); return; }
     if (!CONV_STATE || CONV_STATE.id !== id) {
-      CONV_STATE = { id: id, messages: [] };
+      CONV_STATE = { id: id, messages: [], open: new Set(), view: 'all', filter: '', initialized: false };
     }
     CONV_STATE.meta = r;
-    CONV_STATE.title = r.title || '(无标题)';
+    CONV_STATE.title = r.title || L('(无标题)', '(Untitled)');
     CONV_STATE.has_more = !!r.has_more;
     CONV_STATE.next_before = r.next_before || 0;
     CONV_STATE.messages = before ? (r.messages || []).concat(CONV_STATE.messages) : (r.messages || []);
     renderConversation(!!before);
   } catch (e) {
-    toast('读取对话失败：' + e.message, true);
+    toast(L('读取对话失败：', 'Failed to load conversation: ') + e.message, true);
   }
 }
 
 function convRoleLabel(role) {
-  return { user: '你', assistant: 'agy', tool: '工具结果', error: '错误' }[role] || role || '?';
+  const zh = { user: '你', assistant: 'agy', tool: '工具结果', error: '错误' };
+  const en = { user: 'You', assistant: 'agy', tool: 'Tool result', error: 'Error' };
+  return (UI_LANG === 'en' ? en : zh)[role] || role || '?';
+}
+
+function convMsgHtml(msg, rk) {
+  const role = msg.role || 'assistant';
+  const text = msg.text || '';
+  const hasText = !!text.trim();
+  const files = Array.isArray(msg.files) ? msg.files : [];
+  const failed = !!(msg.failed || role === 'error');
+  const tool = msg.tool ? '<span class="chip">' + esc(msg.tool) + '</span>' : '';
+  let when = '';
+  if (msg.ts) {
+    try { when = new Date(msg.ts * 1000).toLocaleTimeString(UI_LANG === 'en' ? 'en-US' : 'zh-CN', { hour12: false }); } catch (e) {}
+  }
+  const search = (text + ' ' + (msg.tool || '') + ' ' + (msg.command || '') + ' ' + files.join(' ')).toLowerCase();
+  const klass = ['conv-msg', role];
+  if (hasText) klass.push('has-text');
+  if (files.length) klass.push('has-files');
+  if (failed) klass.push('failed');
+  const failBadge = failed ? '<span class="conv-fail">' + esc(L('失败', 'Failed')) + '</span>' : '';
+  const fileHtml = files.length
+    ? '<div class="conv-files"><span class="lbl">' + esc(L('改动文件', 'Changed files')) + '</span>' +
+      files.map(f => '<span class="conv-file" title="' + esc(f) + '" data-no-i18n>' + esc(convBaseName(f)) + '</span>').join('') + '</div>'
+    : '';
+  return '<div class="' + klass.join(' ') + '" id="conv-msg-' + esc(String(msg.idx)) + '" data-idx="' + esc(String(msg.idx)) +
+    '" data-rk="' + esc(String(rk)) + '" data-role="' + esc(role) + '" data-has-text="' + (hasText ? '1' : '0') +
+    '" data-has-files="' + (files.length ? '1' : '0') + '" data-text="' + esc(search) + '">' +
+    '<div class="mh"><b>' + esc(convRoleLabel(role)) + '</b>' + tool + failBadge +
+    (when ? '<span>' + when + '</span>' : '') + '<span>#' + msg.idx + '</span></div>' +
+    (hasText ? '<div class="mt">' + esc(text) + '</div>' : '') +
+    (msg.command ? '<div class="mc">' + esc(msg.command) + '</div>' : '') +
+    fileHtml + '</div>';
+}
+
+function convRoundHtml(rd, messages, openSet) {
+  const isOpen = openSet.has(String(rd.key));
+  const bits = [];
+  bits.push(UI_LANG === 'en' ? (rd.messages + ' msgs') : (rd.messages + ' 条'));
+  if (rd.tools) bits.push(UI_LANG === 'en' ? (rd.tools + ' tools') : (rd.tools + ' 工具'));
+  if (rd.files.length) {
+    bits.push('<span title="' + esc(L('仅统计 edit_file / write_file 等显式编辑工具', 'Counts explicit edit tools such as edit_file / write_file')) + '">' +
+      esc(UI_LANG === 'en' ? ('files ' + rd.files.length) : ('改动 ' + rd.files.length)) + '</span>');
+  }
+  if (rd.failed) {
+    bits.push('<span class="conv-fail">' + esc(UI_LANG === 'en' ? (rd.failed + ' failed') : (rd.failed + ' 失败')) + '</span>');
+  }
+  const title = rd.title || (rd.hasUser ? L('(无提问)', '(No prompt)') : L('会话片段', 'Session fragment'));
+  const inner = [];
+  for (let i = rd.first; i <= rd.last; i++) inner.push(convMsgHtml(messages[i], rd.key));
+  return '<details class="conv-round' + (rd.failed ? ' has-fail' : '') + '" data-rk="' + esc(String(rd.key)) + '"' + (isOpen ? ' open' : '') + '>' +
+    '<summary class="conv-round-h"><span class="cr-num">#' + rd.round + '</span>' +
+    '<span class="cr-title" data-no-i18n>' + esc(title) + '</span>' +
+    '<span class="cr-meta">' + bits.join('') + '</span></summary>' +
+    '<div class="conv-round-b">' + inner.join('') + '</div></details>';
 }
 
 function renderConversation(keepScroll) {
@@ -959,21 +1162,23 @@ function renderConversation(keepScroll) {
   const prevBody = keepScroll ? $('#convBody') : null;
   const prevH = prevBody ? prevBody.scrollHeight : 0;
   const prevT = prevBody ? prevBody.scrollTop : 0;
-  const rows = (c.messages || []).map(msg => {
-    const role = msg.role || 'assistant';
-    const tool = msg.tool ? '<span class="chip">' + esc(msg.tool) + '</span>' : '';
-    let when = '';
-    if (msg.ts) {
-      try { when = new Date(msg.ts * 1000).toLocaleTimeString('zh-CN', { hour12: false }); } catch (e) {}
-    }
-    const search = (((msg.text || '') + ' ' + (msg.tool || '') + ' ' + (msg.command || '')).toLowerCase());
-    return '<div class="conv-msg ' + esc(role) + '" data-text="' + esc(search) + '">' +
-      '<div class="mh"><b>' + convRoleLabel(role) + '</b>' + tool +
-      (when ? '<span>' + when + '</span>' : '') + '<span>#' + msg.idx + '</span></div>' +
-      (msg.text ? '<div class="mt">' + esc(msg.text) + '</div>' : '') +
-      (msg.command ? '<div class="mc">' + esc(msg.command) + '</div>' : '') +
-      '</div>';
-  }).join('');
+  if (prevBody) {
+    $$('#convBody details.conv-round').forEach(d => {
+      const k = String(d.dataset.rk || '');
+      if (d.open) c.open.add(k); else c.open.delete(k);
+    });
+  }
+  const rounds = convGroupRounds(c.messages || []);
+  c.rounds = rounds;
+  if (!c.initialized) {
+    c.initialized = true;
+    if (rounds.length) c.open.add(String(rounds[rounds.length - 1].key));
+  }
+  const view = c.view || 'all';
+  const views = [['all', L('全部', 'All')], ['chat', L('对话', 'Chat')], ['changes', L('改动', 'Changes')]];
+  const viewBtns = views.map(v => '<button class="conv-vbtn' + (v[0] === view ? ' on' : '') + '" data-view="' + v[0] +
+    '" onclick="setConvView(\'' + v[0] + '\')">' +
+    esc(v[1]) + '</button>').join('');
   const head = '<div class="conv-head"><div style="min-width:0">' +
     '<div class="t" data-no-i18n>' + esc(c.title) + '</div>' +
     '<div class="d">' + esc(String(m.id || '').slice(0, 8)) + ' · ' +
@@ -983,36 +1188,181 @@ function renderConversation(keepScroll) {
       ' · ' + esc(m.modified_text || '') +
       (m.workspace ? ' · <span data-no-i18n>' + esc(m.workspace) + '</span>' : '') + '</div></div>' +
     '<div class="conv-tools">' +
-      '<button class="am-btn-ghost" onclick="openTerminal(' + jsArg(m.id || '') + ', this)">开新会话</button>' +
-      '<button class="am-btn-ghost" onclick="copyCmd(' + jsArg('agy --conversation ' + shQuote(m.id || '')) + ')">复制续接命令</button>' +
-      '<button class="am-btn-ghost" onclick="closeConv()">关闭</button>' +
-    '</div></div>' +
-    '<div class="conv-search"><input id="convFilter" placeholder="过滤消息内容…" oninput="filterConv()"></div>';
+      '<button class="am-btn-ghost" onclick="openTerminal(' + jsArg(m.id || '') + ', this)">' +
+        esc(L('开新会话', 'New session')) + '</button>' +
+      '<button class="am-btn-ghost" onclick="copyCmd(' + jsArg('agy --conversation ' + shQuote(m.id || '')) + ')">' +
+        esc(L('复制续接命令', 'Copy resume command')) + '</button>' +
+      '<button class="am-btn-ghost" onclick="closeConv()">' +
+        esc(L('关闭', 'Close')) + '</button>' +
+    '</div></div>';
   const more = (c.has_more && c.next_before)
-    ? '<div style="text-align:center;margin:2px 0 10px"><button class="am-btn-ghost" onclick="loadOlderConv(this)">加载更早的消息</button></div>'
+    ? '<div style="text-align:center;margin:2px 0 10px"><button class="am-btn-ghost" onclick="loadOlderConv(this)">' +
+      esc(L('加载更早的消息', 'Load older messages')) + '</button></div>'
     : '';
+  const roundHtml = rounds.map(rd => convRoundHtml(rd, c.messages || [], c.open)).join('');
+  const outlineHtml = rounds.map(rd => {
+    const title = rd.title || (rd.hasUser ? L('(无提问)', '(No prompt)') : L('会话片段', 'Session fragment'));
+    return '<button class="conv-oi' + (rd.failed ? ' has-fail' : '') + '" data-rk="' + esc(String(rd.key)) +
+      '" onclick="jumpToConvRound(' + jsArg(String(rd.key)) + ')">' +
+      '<span class="oi-n">' + rd.round + '</span><span class="oi-t" data-no-i18n>' + esc(title) + '</span>' +
+      (rd.failed ? '<span class="oi-f" title="' + esc(L('有失败步骤', 'Has failed steps')) + '">!</span>' : '') + '</button>';
+  }).join('');
   $('#modal-root').innerHTML = '<div class="overlay" onclick="if(event.target===this)closeConv()">' +
     '<div class="modal conv" role="dialog" aria-modal="true">' + head +
-    '<div class="conv-body" id="convBody">' + more +
-    (rows || '<div class="empty">这个会话还没有可显示的文本消息</div>') + '</div></div></div>';
+    '<div class="conv-bar">' +
+      '<div class="conv-views">' + viewBtns + '</div>' +
+      '<div class="conv-search"><input id="convFilter" value="' + esc(c.filter || '') + '" placeholder="' +
+        esc(L('过滤消息内容…', 'Filter messages…')) + '" oninput="onConvFilter(this.value)"></div>' +
+      '<button class="am-btn-ghost" id="convToggleAll" onclick="toggleConvAll()">' +
+        esc(L('展开全部', 'Expand all')) + '</button>' +
+      '<button class="am-btn-ghost" onclick="copyConvMarkdown(this)">' +
+        esc(L('复制 Markdown', 'Copy Markdown')) + '</button>' +
+      '<button class="am-btn-ghost" onclick="downloadConvMarkdown(this)">' +
+        esc(L('导出 .md', 'Export .md')) + '</button>' +
+    '</div>' +
+    '<div class="conv-layout">' +
+      '<div class="conv-body" id="convBody">' + more +
+        (roundHtml || '<div class="empty">' + esc(L('这个会话还没有可显示的文本消息', 'No displayable text messages in this conversation yet')) + '</div>') +
+        '<div class="empty conv-nomatch" id="convNoMatch" style="display:none">' + esc(L('当前筛选没有匹配的消息', 'No messages match the current filter')) + '</div>' +
+      '</div>' +
+      '<aside class="conv-outline" id="convOutline"><div class="conv-outline-h">' + esc(L('对话大纲', 'Outline')) + '</div>' +
+        '<div class="conv-outline-list">' + (outlineHtml || '<div class="empty">—</div>') + '</div></aside>' +
+    '</div></div></div>';
   const body = $('#convBody');
   if (body) {
     if (keepScroll) body.scrollTop = body.scrollHeight - prevH + prevT;
     else body.scrollTop = 0;
   }
+  applyConvFilter();
 }
 
-function filterConv() {
-  const box = $('#convFilter');
-  const q = ((box && box.value) || '').trim().toLowerCase();
-  document.querySelectorAll('#convBody .conv-msg').forEach(el => {
-    el.style.display = (!q || (el.dataset.text || '').includes(q)) ? '' : 'none';
+function onConvFilter(value) {
+  if (!CONV_STATE) return;
+  CONV_STATE.filter = value || '';
+  applyConvFilter();
+}
+
+function setConvView(view) {
+  if (!CONV_STATE) return;
+  CONV_STATE.view = (view === 'chat' || view === 'changes') ? view : 'all';
+  $$('.conv-views .conv-vbtn').forEach(b => {
+    if (b.dataset.view) b.classList.toggle('on', b.dataset.view === CONV_STATE.view);
   });
+  applyConvFilter();
+}
+
+function applyConvFilter() {
+  const c = CONV_STATE;
+  if (!c) return;
+  const box = $('#convFilter');
+  const q = ((box ? box.value : (c.filter || '')) || '').trim().toLowerCase();
+  const view = c.view || 'all';
+  const visible = new Set();
+  let total = 0;
+  $$('#convBody details.conv-round').forEach(rd => {
+    let shown = 0;
+    rd.querySelectorAll('.conv-msg').forEach(el => {
+      const role = el.dataset.role || '';
+      const hasText = el.dataset.hasText === '1';
+      const hasFiles = el.dataset.hasFiles === '1';
+      let ok = !q || (el.dataset.text || '').includes(q);
+      if (ok && view === 'chat') ok = role === 'user' || ((role === 'assistant' || role === 'error') && hasText);
+      if (ok && view === 'changes') ok = hasFiles;
+      el.style.display = ok ? '' : 'none';
+      if (ok) shown += 1;
+    });
+    if (shown) {
+      visible.add(String(rd.dataset.rk));
+      if (q || view === 'changes') rd.open = true;
+    }
+    rd.style.display = shown ? '' : 'none';
+    total += shown;
+  });
+  const nm = $('#convNoMatch');
+  if (nm) nm.style.display = (c.rounds && c.rounds.length && !total) ? '' : 'none';
+  $$('#convOutline .conv-oi').forEach(btn => btn.classList.toggle('dim', !visible.has(String(btn.dataset.rk))));
+  const visRounds = $$('#convBody details.conv-round').filter(d => d.style.display !== 'none');
+  const anyClosed = visRounds.some(d => !d.open);
+  const tb = $('#convToggleAll');
+  if (tb) tb.textContent = anyClosed ? L('展开全部', 'Expand all') : L('折叠全部', 'Collapse all');
+}
+
+function toggleConvAll() {
+  const items = $$('#convBody details.conv-round').filter(d => d.style.display !== 'none');
+  if (!items.length) return;
+  const anyClosed = items.some(d => !d.open);
+  items.forEach(d => {
+    d.open = anyClosed;
+    const k = String(d.dataset.rk || '');
+    if (CONV_STATE) {
+      if (anyClosed) CONV_STATE.open.add(k); else CONV_STATE.open.delete(k);
+    }
+  });
+  const tb = $('#convToggleAll');
+  if (tb) tb.textContent = anyClosed ? L('折叠全部', 'Collapse all') : L('展开全部', 'Expand all');
+}
+
+function jumpToConvRound(key) {
+  const c = CONV_STATE;
+  if (!c) return;
+  const rd = $$('#convBody details.conv-round').find(d => String(d.dataset.rk) === String(key));
+  if (!rd) return;
+  if (rd.style.display === 'none') {
+    c.view = 'all';
+    c.filter = '';
+    const box = $('#convFilter');
+    if (box) box.value = '';
+    $$('.conv-views .conv-vbtn').forEach(b => {
+      if (b.dataset.view) b.classList.toggle('on', b.dataset.view === 'all');
+    });
+    applyConvFilter();
+  }
+  rd.open = true;
+  c.open.add(String(key));
+  try { rd.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { rd.scrollIntoView(); }
+  rd.classList.add('conv-flash');
+  setTimeout(() => rd.classList.remove('conv-flash'), 1200);
+}
+
+async function fetchConvMarkdown() {
+  if (!CONV_STATE) throw new Error(L('没有打开的会话', 'No conversation open'));
+  const r = await apiBlob('/api/conversation/export?id=' + encodeURIComponent(CONV_STATE.id) + '&lang=' + encodeURIComponent(UI_LANG));
+  return { text: await r.blob.text(), blob: r.blob, filename: r.filename };
+}
+
+async function copyConvMarkdown(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetchConvMarkdown();
+    const note = L('已复制 Markdown', 'Markdown copied');
+    let ok = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(r.text); ok = true; } catch (e) { ok = false; }
+    }
+    if (ok) toast(note); else fallbackCopy(r.text, note);
+  } catch (e) { toast(L('复制失败：', 'Copy failed: ') + e.message, true); }
+  if (btn) btn.disabled = false;
+}
+
+async function downloadConvMarkdown(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetchConvMarkdown();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(r.blob || new Blob([r.text], { type: 'text/markdown' }));
+    a.download = r.filename || ('agykeep-conversation-' + String(CONV_STATE.id).slice(0, 8) + '.md');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(L('已导出 Markdown', 'Markdown exported'));
+  } catch (e) { toast(L('导出失败：', 'Export failed: ') + e.message, true); }
+  if (btn) btn.disabled = false;
 }
 
 async function loadOlderConv(btn) {
   if (!CONV_STATE || !CONV_STATE.has_more || !CONV_STATE.next_before) return;
-  if (btn) { btn.disabled = true; btn.textContent = '加载中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = L('加载中…', 'Loading…'); }
   await openConversation(CONV_STATE.id, CONV_STATE.next_before);
 }
 

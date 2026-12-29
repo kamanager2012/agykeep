@@ -355,6 +355,28 @@ class FrontendContractTest(unittest.TestCase):
         self.assert_contains(".side{position:sticky;top:0;flex:none;")
         self.assertNotIn(".app-main{margin-left:252px", self.src)
 
+    def test_conversation_reader_enhancement_contracts(self):
+        # v1.8.0：轮次折叠 / 大纲 / 视图切换 / 改动文件与失败标记 / Markdown 导出 / 项目分组
+        self.assert_contains("function convGroupRounds(messages)")
+        self.assert_contains("function convRoundHtml(rd, messages, openSet)")
+        self.assert_contains("function applyConvFilter()")
+        self.assert_contains("function jumpToConvRound(key)")
+        self.assert_contains("function setConvView(view)")
+        self.assert_contains("function copyConvMarkdown(btn)")
+        self.assert_contains("function downloadConvMarkdown(btn)")
+        self.assert_contains("/api/conversation/export?id=")
+        self.assert_contains("function convListBuckets(rows)")
+        self.assert_contains("function setConvListGroup(group)")
+        self.assert_contains("按项目")
+        self.assert_contains("对话大纲")
+        self.assert_contains(".conv-layout{display:grid;grid-template-columns:minmax(0,1fr) 220px")
+        self.assert_contains(".conv-round[open]>.conv-round-h::before{transform:rotate(90deg)}")
+        self.assert_contains("'复制 Markdown': 'Copy Markdown'")
+        self.assert_contains("def conversation_markdown(data: dict, lang: str = \"zh\") -> str:")
+        self.assert_contains("def read_conversation_all(cid: str, max_messages: int = 4000) -> dict:")
+        self.assert_contains("\"/api/conversation/export\"")
+        self.assert_contains("--md")
+
     def test_usage_hour_distribution_uses_bar_chart(self):
         # 24 小时分布用柱高表示用量，不再用颜色深浅。
         self.assert_contains('class="hourbars"')

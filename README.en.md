@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 500](https://img.shields.io/badge/tests-500%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 510](https://img.shields.io/badge/tests-510%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -108,6 +108,7 @@ written back to the service.
 | **Account library** | Adopt / add via official `agy acp --login` / import from cc-switch and Antigravity-Manager / groups & tags / export & restore |
 | **Quota & usage** | Official `agy -p /usage` 5-hour + weekly pools, reset countdowns, per-request ledger and token usage |
 | **Ledger & monitoring** | Per-request log, token usage, cost estimates, usage analytics, single-line status |
+| **Conversation reader** | Fold local conversations by round (messages / tools / changed files / failures), outline, All / Chat / Changes views, message filter, grouping by time or project with search, copy / export Markdown (CLI `conv --md`) |
 | **Multi-target & GCP** | `--target desktop/ide/all` syncs desktop state and IDE-compatible credentials; GCP pay-as-you-go project mode syncs `settings.json` |
 | **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics (plus environment override check), `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
@@ -174,6 +175,12 @@ written back to the service.
   sessions (working directory, inferred conversation, pid) and lets you restart only the checked ones;
   it also searches saved conversations and resumes one with `agy --conversation <ID>` in a new window
   under the current account, instead of gambling on which conversation `agy -c` picks.
+- **Conversation reader** — local conversations fold into rounds (each prompt plus its tool calls / replies,
+  with message, tool-call, changed-file and failure counts; failed steps are red), with an outline panel,
+  All / Chat / Changes views, message filtering, expand / collapse all, and older-message loading. The
+  conversation list groups by time or project (workspace) with search; any conversation can be copied or
+  exported as Markdown (`.md`), and the CLI offers `agykeep conv <ID> --md`. Parsing is local and read-only:
+  no agy conversation file is modified, and there is no delete-conversation action.
 - **Manual switching** — switch to any account and resume the conversation in one action; no
   automated rotation or background quota-based switching (the official terms and CLI maintainer
   forbid automated account rotation).
@@ -299,7 +306,7 @@ agykeep use 2             # switch to account #2 and resume the latest conversat
 | `agykeep pick` | Terminal TUI account picker and switch (↑/↓ or j/k, Enter, q; stdlib only) |
 | `agykeep snapshots [list\|restore <file> --force\|prune --keep N]` | List / restore / prune encrypted pre-switch snapshots (`--json`) |
 | `agykeep conversations` | List local conversations (`conversation_summaries.db`) |
-| `agykeep conv [ID]` | Read a conversation |
+| `agykeep conv [ID] [--limit N] [--md] [--json]` | Read a conversation; `--md` prints Markdown for copying / archiving |
 | `agykeep refresh [account]` | Run the official agy `/usage` once so it refreshes the token |
 | `agykeep quota` | Official `agy -p /usage` pools (`models` is retired) |
 | `agykeep usage --days 7` | Token ledger (`--md` exports Markdown) |
@@ -540,7 +547,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 500 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 510 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

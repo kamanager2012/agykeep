@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 500](https://img.shields.io/badge/tests-500%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 510](https://img.shields.io/badge/tests-510%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -91,6 +91,7 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 | **账号库** | 收录 / 官方 `agy acp --login` 添加 / 从 cc-switch、Antigravity-Manager 导入 / 分组标签 / 导出恢复 |
 | **额度与用量** | 官方 `agy -p /usage` 的 5 小时 + 周额度池、重置倒计时、逐请求账本与 token 用量；刷新在后台并行执行（默认 8 并发），接口立即返回，界面逐账号更新进度 |
 | **账本与监控** | 逐请求日志、token 用量、成本估算、用量统计、单行状态 |
+| **会话阅读** | 本地对话按轮次折叠（消息 / 工具 / 改动文件 / 失败计数）、对话大纲、全部 / 对话 / 改动视图、消息过滤、按时间或项目分组与搜索、复制 / 导出 Markdown（CLI 支持 `conv --md`） |
 | **多端与 GCP** | `--target desktop/ide/all` 同步桌面端状态与 IDE 兼容凭据；GCP pay-as-you-go 项目模式自动同步 `settings.json` |
 | **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断（含环境变量覆盖检测）、`pick` 终端选号、`use --json` 脚本输出 |
 | **集成** | MCP 工具、并行实例、桌面客户端窗口（均不涉及自动切号） |
@@ -136,6 +137,10 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **重启会话选择器**：点「重启 agy 会话」先列出正在运行的 herdr / tmux / 裸终端会话（目录、推断的对话、
   pid），可只重启勾选的窗口；也能搜索历史会话，按 `agy --conversation <ID>` 在新窗口用当前账号续接，
   不用再赌 `agy -c` 会接哪一条。
+- **会话阅读增强**：本地会话按轮次折叠（一次提问 + 后续工具调用 / 回复收成摘要，显示消息数、工具调用、
+  显式编辑工具改动文件数与失败数，失败步骤标红）；右侧对话大纲点击跳转；支持「全部 / 对话 / 改动」视图切换、
+  消息过滤、展开 / 折叠全部与加载更早消息；会话列表可按时间或项目（工作区）分组并搜索；当前会话可复制或导出
+  Markdown（`.md`），CLI 也可 `agykeep conv <ID> --md`。纯本地只读解析，不改 agy 会话文件，不提供删除会话。
 - **手动切号**：一键切到任意账号并续接对话；不提供自动轮换 / 后台盯额度切号（官方条款与 CLI 维护者明确禁止自动化账号轮换）。
 - **切号前安全网**：每次切号先回采当前旧账号的最新 token，再在写入新凭据前用本机随机密钥做 **AES-256-GCM 加密快照**
   （`~/.config/agykeep/snapshots/`，默认保留 30 份）；`agykeep snapshots` 可列表 / 恢复 / 清理。
@@ -242,7 +247,7 @@ agykeep use 2             # 切到第 2 个号，并在当前终端续接最近�
 | `agykeep pick` | 终端 TUI 选号并切换（↑/↓ 或 j/k、Enter、q；纯标准库） |
 | `agykeep snapshots [list\|restore <文件> --force\|prune --keep N]` | 切号前加密快照列表 / 恢复 / 清理（`--json`） |
 | `agykeep conversations` | 列出本地对话（`conversation_summaries.db`） |
-| `agykeep conv [ID]` | 阅读某段对话内容 |
+| `agykeep conv [ID] [--limit N] [--md] [--json]` | 阅读某段对话内容；`--md` 输出 Markdown（便于复制 / 归档） |
 | `agykeep refresh [账号]` | 通过官方 agy 跑一次 `/usage` 触发续期（不自行换 token） |
 | `agykeep quota` | 官方 `agy -p /usage` 的额度池（`models` 已停用） |
 | `agykeep usage --days 7` | token 账本（`--md` 导出 Markdown） |
@@ -464,7 +469,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（500 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（510 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

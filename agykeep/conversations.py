@@ -54,6 +54,23 @@ def _iso_ts(value) -> float:
 
 
 
+def _workspace_from_uris(raw) -> str:
+    """conversation_summaries.workspace_uris（JSON 数组）-> 首个工作区路径。"""
+    try:
+        uris = json.loads(raw or "[]")
+    except Exception:
+        return ""
+    if not isinstance(uris, list) or not uris:
+        return ""
+    uri = str(uris[0]).strip()
+    if not uri:
+        return ""
+    if uri.startswith("file://"):
+        uri = urllib.parse.unquote(uri.replace("file://", "", 1))
+    return uri.rstrip("/") or uri
+
+
+
 def list_conversations(limit: int = 10) -> list:
     """agy 本地对话历史（conversation_summaries.db）；切号后用 agy --continue 续接同一对话。"""
     limit = max(1, min(100, int(limit or 10)))
@@ -64,14 +81,16 @@ def list_conversations(limit: int = 10) -> list:
     rows: list = []
     if mod_state.CONVERSATION_DB.exists():
         try:
-            import sqlite3
             con = sqlite3.connect(f"file:{mod_state.CONVERSATION_DB}?mode=ro", uri=True, timeout=2)
             try:
+                cols = {r[1] for r in con.execute("PRAGMA table_info(conversation_summaries)")}
+                ws_col = "workspace_uris" if "workspace_uris" in cols else "NULL"
                 cur = con.execute(
-                    "SELECT conversation_id, title, preview, step_count, last_modified_time "
-                    "FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT ?",
+                    "SELECT conversation_id, title, preview, step_count, last_modified_time, "
+                    + ws_col + " FROM conversation_summaries "
+                    "ORDER BY last_modified_time DESC LIMIT ?",
                     (max(limit, 30),))
-                for cid, title, preview, steps, mtime in cur.fetchall():
+                for cid, title, preview, steps, mtime, ws_uris in cur.fetchall():
                     ts = _iso_ts(mtime)
                     rows.append({
                         "id": cid or "",
@@ -80,6 +99,7 @@ def list_conversations(limit: int = 10) -> list:
                         "steps": int(steps or 0),
                         "modified": ts,
                         "modified_text": mod_calls._fmt_dt(ts) if ts else "",
+                        "workspace": _workspace_from_uris(ws_uris),
                     })
             finally:
                 con.close()
@@ -210,12 +230,7 @@ def _conversation_summary(cid: str) -> dict:
             out["title"] = (row[0] or row[1] or "").strip()[:120]
             out["steps"] = int(row[2] or 0)
             out["modified_text"] = mod_calls._fmt_dt(ts) if ts else ""
-            try:
-                uris = json.loads(row[4] or "[]")
-                if isinstance(uris, list) and uris:
-                    out["workspace"] = urllib.parse.unquote(str(uris[0]).replace("file://", ""))
-            except Exception:
-                pass
+            out["workspace"] = _workspace_from_uris(row[4])
     except Exception:
         pass
     return out
@@ -228,31 +243,96 @@ def _clip_text(text: str, limit: int = 6000) -> str:
 
 
 
-def _parse_conv_step(idx: int, step_type: int, payload: bytes | None) -> dict | None:
+# 显式改文件的工具（其它工具不算「改动文件」，避免把 read_file / view_file 误算成修改）
+_CHANGE_TOOLS = {
+    "edit_file", "write_file", "write_to_file", "create_file", "delete_file",
+    "replace_file_content", "multi_replace_file_content", "edit_notebook", "apply_patch",
+}
+
+
+def _tool_changed_files(tool: str, command: str) -> list[str]:
+    """从编辑类工具参数中提取被改动的文件路径（纯本地解析，不执行任何命令）。"""
+    if not tool or not command or tool not in _CHANGE_TOOLS:
+        return []
+    paths: list[str] = []
+    try:
+        obj = json.loads(command)
+    except Exception:
+        obj = None
+    if isinstance(obj, dict):
+        for key in ("Path", "path", "file_path", "FilePath", "TargetFile", "AbsolutePath"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                paths.append(val.strip())
+                break
+    if tool == "apply_patch":
+        for m in re.finditer(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", command, re.M):
+            paths.append(m.group(1).strip())
+    out: list[str] = []
+    seen: set[str] = set()
+    for path in paths:
+        clipped = path[:400]
+        if clipped and clipped not in seen:
+            seen.add(clipped)
+            out.append(clipped)
+    return out[:50]
+
+
+def _conv_error_text(error_details: bytes | None) -> str:
+    if not error_details:
+        return ""
+    try:
+        return _pb_text(_pb_walk(error_details), ".2", ".1", ".3", ".4")
+    except Exception:
+        return ""
+
+
+def _parse_conv_step(idx: int, step_type: int, payload: bytes | None,
+                     status: int | None = None, error_details: bytes | None = None) -> dict | None:
     if not payload:
         return None
     fields = _pb_walk(payload)
     ts = _pb_ts(fields)
+    failed = bool(error_details) or status == 7
     if step_type == 14:
         text = _pb_text(fields, ".19.2")
-        return {"idx": idx, "role": "user", "text": _clip_text(text), "ts": ts} if text else None
+        if not text:
+            return None
+        item = {"idx": idx, "role": "user", "text": _clip_text(text), "ts": ts}
+        if failed:
+            item["failed"] = True
+        return item
     if step_type == 15:
         text = _pb_text(fields, ".20.1", ".20.3")
         tool = _pb_text(fields, ".20.7.2")
         command = _pb_text(fields, ".20.7.3")
         if not text and not tool:
             return None
-        return {"idx": idx, "role": "assistant", "text": _clip_text(text),
+        item = {"idx": idx, "role": "assistant", "text": _clip_text(text),
                 "tool": tool, "command": _clip_text(command, 320), "ts": ts}
+        files = _tool_changed_files(tool, command)
+        if files:
+            item["files"] = files
+        if failed:
+            item["failed"] = True
+        return item
     if step_type == 17:
         text = _pb_text(fields, ".24")
-        return {"idx": idx, "role": "error", "text": _clip_text(text), "ts": ts} if text else None
+        if not text:
+            return None
+        return {"idx": idx, "role": "error", "text": _clip_text(text), "ts": ts,
+                "failed": True}
     # 132：工具结果
-    text = _pb_text(fields, ".140.2.1")
+    text = _pb_text(fields, ".140.2.1", ".31.2", ".24")
     tool = _pb_text(fields, ".5.4.2")
+    if not text and failed:
+        text = _conv_error_text(error_details)
     if not text and not tool:
         return None
-    return {"idx": idx, "role": "tool", "text": _clip_text(text, 4000), "tool": tool, "ts": ts}
+    item = {"idx": idx, "role": "tool", "text": _clip_text(text, 4000), "tool": tool, "ts": ts}
+    if failed:
+        item["failed"] = True
+    return item
 
 
 
@@ -273,7 +353,8 @@ def read_conversation(cid: str, before: int | None = None, limit: int = 120) -> 
             hi = max_idx if before is None else min(int(before) - 1, max_idx)
             if hi >= 0:
                 rows = con.execute(
-                    "SELECT idx, step_type, length(step_payload) FROM steps "
+                    "SELECT idx, step_type, length(step_payload), status, "
+                    "(error_details IS NOT NULL AND length(error_details) > 0) FROM steps "
                     "WHERE idx <= ? AND step_type IN (14,15,17,132) ORDER BY idx DESC LIMIT ?",
                     (hi, limit * 6)).fetchall()
                 rows = [r for r in rows if r[2] and 0 < r[2] <= 600_000]
@@ -282,14 +363,18 @@ def read_conversation(cid: str, before: int | None = None, limit: int = 120) -> 
                 if candidate:
                     ids = [r[0] for r in candidate]
                     payloads: dict[int, bytes] = {}
+                    errs: dict[int, bytes] = {}
                     for chunk_start in range(0, len(ids), 200):
                         chunk = ids[chunk_start:chunk_start + 200]
                         marks = ",".join("?" for _ in chunk)
-                        for ridx, payload in con.execute(
-                                "SELECT idx, step_payload FROM steps WHERE idx IN (%s)" % marks, chunk):
+                        for ridx, payload, err in con.execute(
+                                "SELECT idx, step_payload, error_details FROM steps WHERE idx IN (%s)" % marks, chunk):
                             payloads[ridx] = payload
-                    for ridx, stype, _plen in candidate:
-                        item = _parse_conv_step(ridx, stype, payloads.get(ridx))
+                            if err:
+                                errs[ridx] = err
+                    for ridx, stype, _plen, st, has_err in candidate:
+                        item = _parse_conv_step(ridx, stype, payloads.get(ridx),
+                                                status=st, error_details=errs.get(ridx) if has_err else None)
                         if item:
                             picked.append(item)
                         if len(picked) >= limit:
@@ -297,7 +382,16 @@ def read_conversation(cid: str, before: int | None = None, limit: int = 120) -> 
                 messages = list(reversed(picked))
                 if messages:
                     next_before = messages[0]["idx"]
-                    has_more = bool(rows) and (len(rows) > len(candidate) or next_before > 0)
+                    has_more = bool(rows) and (
+                        len(rows) > len(candidate) or
+                        bool(candidate and candidate[-1][0] < next_before))
+                    # 更早的步骤可能只有系统/生成记录，不能只看 idx>0 就显示「加载更早」
+                    if not has_more and next_before > 0:
+                        has_more = con.execute(
+                            "SELECT 1 FROM steps WHERE idx < ? AND step_type IN (14,15,17,132) "
+                            "AND step_payload IS NOT NULL AND length(step_payload) > 0 "
+                            "AND length(step_payload) <= 600000 LIMIT 1",
+                            (next_before,)).fetchone() is not None
         finally:
             con.close()
     except Exception as exc:
@@ -317,6 +411,185 @@ def read_conversation(cid: str, before: int | None = None, limit: int = 120) -> 
         "has_more": has_more,
         "next_before": next_before,
     }
+
+
+
+def read_conversation_all(cid: str, max_messages: int = 4000) -> dict:
+    """连续分页读取一个会话的完整（或最近 max_messages 条）消息，供 Markdown 导出。"""
+    max_messages = max(10, min(10000, int(max_messages or 4000)))
+    first = read_conversation(cid, limit=400)
+    if not first.get("ok"):
+        return first
+    messages = list(first.get("messages") or [])
+    cursor = first.get("next_before") if first.get("has_more") else 0
+    seen: set[int] = set()
+    while cursor and cursor not in seen and len(messages) < max_messages:
+        seen.add(cursor)
+        remain = max_messages - len(messages)
+        page = read_conversation(cid, before=cursor, limit=min(400, max(10, remain)))
+        if not page.get("ok") or not page.get("messages"):
+            break
+        messages = list(page.get("messages") or []) + messages
+        next_cursor = page.get("next_before") if page.get("has_more") else 0
+        if not next_cursor or next_cursor >= cursor:
+            cursor = 0
+            break
+        cursor = next_cursor
+    truncated = len(messages) > max_messages or bool(cursor and len(messages) >= max_messages)
+    if len(messages) > max_messages:
+        messages = messages[-max_messages:]
+    out = dict(first)
+    out["messages"] = messages
+    out["has_more"] = bool(cursor)
+    out["next_before"] = cursor or 0
+    out["truncated"] = truncated
+    out["total_loaded"] = len(messages)
+    return out
+
+
+
+def _md_first_line(text: str, limit: int = 80) -> str:
+    line = ""
+    for raw in str(text or "").splitlines():
+        if raw.strip():
+            line = raw.strip()
+            break
+    return line if len(line) <= limit else line[:limit - 1] + "…"
+
+
+def group_conversation_rounds(messages: list[dict] | None) -> list[dict]:
+    """把消息按用户提问分组为轮次：每轮含标题、起止下标、消息数、工具数、改动文件与失败数。"""
+    rounds: list[dict] = []
+    cur: dict | None = None
+    for i, msg in enumerate(messages or []):
+        role = msg.get("role") or "assistant"
+        if role == "user" or cur is None:
+            cur = {
+                "round": len(rounds) + 1,
+                "key": msg.get("idx", i),
+                "title": _md_first_line(msg.get("text") or "") if role == "user" else "",
+                "has_user": role == "user",
+                "first": i, "last": i, "messages": 0, "tools": 0,
+                "files": [], "failed": 0,
+                "start_idx": msg.get("idx", 0), "end_idx": msg.get("idx", 0),
+            }
+            rounds.append(cur)
+        cur["last"] = i
+        cur["end_idx"] = msg.get("idx", cur["end_idx"])
+        cur["messages"] += 1
+        if role == "assistant" and msg.get("tool"):
+            cur["tools"] += 1
+        for path in msg.get("files") or []:
+            if path not in cur["files"]:
+                cur["files"].append(path)
+        if msg.get("failed") or role == "error":
+            cur["failed"] += 1
+    for rd in rounds:
+        rd["changed_files"] = len(rd["files"])
+    return rounds
+
+
+def _md_labels(lang: str = "zh") -> dict:
+    if (lang or "").lower() == "en":
+        return {
+            "meta": "Conversation", "workspace": "Workspace", "modified": "Last active",
+            "steps": "Steps", "steps_unit": "steps", "showing": "showing", "resume": "Resume",
+            "round": "Round %d", "fragment": "Session fragment", "untitled": "(Untitled)",
+            "you": "You", "assistant": "agy", "tool": "Tool result", "error": "Error",
+            "tool_call": "Tool call", "changed": "Changed files", "failed": "failed",
+            "msg": "messages", "tools": "tool calls", "files": "file(s)",
+            "truncated": "_…only the most recent %d messages are exported._",
+        }
+    return {
+        "meta": "会话", "workspace": "工作区", "modified": "最近活跃",
+        "steps": "步数", "steps_unit": "步", "showing": "当前显示", "resume": "续接",
+        "round": "第 %d 轮", "fragment": "会话片段", "untitled": "(无标题)",
+        "you": "你", "assistant": "agy", "tool": "工具结果", "error": "错误",
+        "tool_call": "工具调用", "changed": "改动文件", "failed": "失败",
+        "msg": "条消息", "tools": "次工具调用", "files": "个文件",
+        "truncated": "_…仅导出最近 %d 条消息。_",
+    }
+
+
+def conversation_markdown(data: dict, lang: str = "zh") -> str:
+    """把会话数据渲染为 Markdown（用于 Web 导出、复制与 CLI `conv --md`）。"""
+    lb = _md_labels(lang)
+    raw_title = str(data.get("title") or "").strip()
+    title = lb["untitled"] if raw_title in ("", "(无标题)") else raw_title
+    cid = str(data.get("id") or "")
+    messages = data.get("messages") or []
+    lines: list[str] = ["# " + title, ""]
+    lines.append("- %s: `%s`" % (lb["meta"], cid))
+    if data.get("workspace"):
+        lines.append("- %s: `%s`" % (lb["workspace"], data["workspace"]))
+    if data.get("modified_text"):
+        lines.append("- %s: %s" % (lb["modified"], data["modified_text"]))
+    lines.append("- %s: %s %s (%s %d %s)" % (
+        lb["steps"], data.get("steps_total", 0), lb["steps_unit"],
+        lb["showing"], len(messages), lb["msg"]))
+    if cid:
+        lines.append("- %s: `agy --conversation %s`" % (lb["resume"], cid))
+    lines.append("")
+    rounds = group_conversation_rounds(messages)
+    for rd in rounds:
+        rt = rd["title"] or lb["fragment"]
+        lines.append("## %s · %s" % (lb["round"] % rd["round"], rt))
+        lines.append("")
+        summary = [("%d %s" % (rd["messages"], lb["msg"]))]
+        if rd["tools"]:
+            summary.append("%d %s" % (rd["tools"], lb["tools"]))
+        if rd["changed_files"]:
+            summary.append("%d %s" % (rd["changed_files"], lb["files"]))
+        if rd["failed"]:
+            summary.append("%d %s" % (rd["failed"], lb["failed"]))
+        lines.append("> " + " · ".join(summary))
+        lines.append("")
+        for j in range(rd["first"], rd["last"] + 1):
+            msg = messages[j]
+            role = msg.get("role") or "assistant"
+            failed = bool(msg.get("failed") or role == "error")
+            if role == "user":
+                lines.append("### " + lb["you"])
+            elif role == "assistant":
+                head = "### " + lb["assistant"]
+                if msg.get("tool"):
+                    head += " · `%s`" % msg["tool"]
+                if msg.get("files"):
+                    head += " · %s %d" % (lb["changed"], len(msg["files"]))
+                lines.append(head)
+            elif role == "tool":
+                head = "### " + lb["tool"]
+                if msg.get("tool"):
+                    head += " · `%s`" % msg["tool"]
+                if failed:
+                    head += " · " + lb["failed"]
+                lines.append(head)
+            else:
+                lines.append("### " + lb["error"] + (" · " + lb["failed"] if failed else ""))
+            lines.append("")
+            text = str(msg.get("text") or "").strip()
+            if text:
+                lines.append(text)
+                lines.append("")
+            if role == "assistant" and msg.get("tool"):
+                lines.append("**%s**: `%s`" % (lb["tool_call"], msg["tool"]))
+                lines.append("")
+                cmd = str(msg.get("command") or "").strip()
+                if cmd:
+                    lines.append("~~~text")
+                    lines.append(cmd)
+                    lines.append("~~~")
+                    lines.append("")
+            files = msg.get("files") or []
+            if files:
+                lines.append("**%s**:" % lb["changed"])
+                for path in files:
+                    lines.append("- `%s`" % path)
+                lines.append("")
+    if data.get("has_more") or data.get("truncated"):
+        lines.append(lb["truncated"] % len(messages))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 

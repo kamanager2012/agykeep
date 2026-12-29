@@ -979,6 +979,47 @@ class StatePayloadGcpTest(unittest.TestCase):
         self.assertEqual(rows["a2"]["auth_method"], "gcp")
 
 
+class ConversationExportApiTest(WebToolsBase):
+    def _raw_get(self, path: str, token: str | None = TOKEN):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            headers = {}
+            if token is not None:
+                headers[agy.TOKEN_HEADER] = token
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+            return resp.status, dict(resp.getheaders()), resp.read()
+        finally:
+            conn.close()
+
+    def test_conversation_export_returns_markdown_attachment(self):
+        cid = "11111111-2222-3333-4444-555555555555"
+        data = {"ok": True, "id": cid, "title": "Demo", "messages": [{"idx": 0}]}
+        with mock.patch.object(conversations, "read_conversation_all", return_value=data) as read_all, \
+             mock.patch.object(conversations, "conversation_markdown", return_value="# Demo\n") as md, \
+             mock.patch.object(conversations, "audit_log") as audit:
+            status, headers, raw = self._raw_get(
+                "/api/conversation/export?id=%s&lang=en" % cid)
+        self.assertEqual(status, 200)
+        self.assertEqual(raw.decode("utf-8"), "# Demo\n")
+        self.assertIn("text/markdown", headers.get("Content-Type", ""))
+        self.assertIn('attachment; filename="agykeep-conversation-11111111.md"',
+                      headers.get("Content-Disposition", ""))
+        read_all.assert_called_once_with(cid)
+        md.assert_called_once_with(data, lang="en")
+        self.assertEqual(audit.call_args[0][0], "conversation_export")
+
+    def test_conversation_export_validation_and_auth(self):
+        status, data, _ = self.request("GET", "/api/conversation/export")
+        self.assertEqual(status, 400)
+        with mock.patch.object(conversations, "read_conversation_all",
+                               return_value={"ok": False, "error": "missing"}):
+            status, data, _ = self.request("GET", "/api/conversation/export?id=no-such")
+        self.assertEqual(status, 404)
+        status, _headers, _raw = self._raw_get("/api/conversation/export?id=no-such", token=None)
+        self.assertEqual(status, 401)
+
+
 class StateLiveReadTest(WebToolsBase):
     def test_state_reads_live_credential_only_once_per_poll(self):
         with mock.patch.object(accounts, "read_live_credential",

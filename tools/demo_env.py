@@ -215,12 +215,77 @@ CONV_TITLES = [
 ]
 
 
+def conv_ts(sec: float) -> bytes:
+    return pb(5, 2, pb(1, 2, ts_body(sec)))
+
+
+def conv_user_payload(text: str, sec: float) -> bytes:
+    return conv_ts(sec) + pb(19, 2, pb(2, 2, text))
+
+
+def conv_assistant_payload(text: str, sec: float, tool: str = "", args: dict | None = None) -> bytes:
+    inner = pb(1, 2, text)
+    if tool:
+        payload = pb(2, 2, tool) + pb(3, 2, json.dumps(args or {}, ensure_ascii=False))
+        inner += pb(7, 2, payload)
+    return conv_ts(sec) + pb(20, 2, inner)
+
+
+def conv_tool_payload(text: str, sec: float, tool: str = "run_command",
+                      error: str = "") -> bytes:
+    body = (conv_ts(sec) + pb(5, 2, pb(4, 2, pb(2, 2, tool))) +
+            pb(140, 2, pb(2, 2, pb(1, 2, text))))
+    if error:
+        body += pb(31, 2, pb(2, 2, error))
+    return body
+
+
+def conv_error_payload(text: str, sec: float) -> bytes:
+    return conv_ts(sec) + pb(24, 2, text)
+
+
+def build_demo_conversation_steps(con, base_idx: int, conv_idx: int, start_ts: float) -> int:
+    """给合成会话库补齐可读步骤：两轮对话，含 edit_file 改动与一次失败工具调用。"""
+    project = ["alpha", "beta", "gamma"][conv_idx % 3]
+    path = f"/home/demo/projects/{project}/src/handler_{conv_idx + 1}.py"
+    running = start_ts - 600 - conv_idx * 180
+    rows = [
+        (14, 3, None, conv_user_payload("请检查账号切换后的会话续接逻辑，并修复失败提示。", running)),
+        (15, 3, None, conv_assistant_payload(
+            "我先看一下相关实现。", running + 5, "read_file", {"Path": path, "StartLine": 1, "EndLine": 80})),
+        (132, 3, None, conv_tool_payload("def switch_account(): ...", running + 8, "read_file")),
+        (15, 3, None, conv_assistant_payload(
+            "已补充失败提示与续接兜底。", running + 14, "edit_file",
+            {"Path": path, "Target": "old", "Replacement": "new", "Edits": []})),
+        (132, 3, None, conv_tool_payload("Edit applied", running + 16, "edit_file")),
+        (15, 3, None, conv_assistant_payload("第一轮修改已完成。", running + 22)),
+        (14, 3, None, conv_user_payload("再跑一次测试确认没有回归。", running + 95)),
+        (15, 3, None, conv_assistant_payload(
+            "正在运行单元测试。", running + 100, "run_command",
+            {"CommandLine": "python3 -m unittest discover -s tests", "WaitMsBeforeAsync": 1000,
+             "toolSummary": "run tests"})),
+        (132, 7, pb(2, 2, "process exited with code 1"),
+         conv_tool_payload("FAILED test_switch_resume: assertion error", running + 104, "run_command",
+                           error="process exited with code 1")),
+        (15, 3, None, conv_assistant_payload(
+            "测试里有一条断言失败，我继续修复。", running + 112, "edit_file",
+            {"Path": path, "Target": "assert ok", "Replacement": "assert result.ok", "Edits": []})),
+        (132, 3, None, conv_tool_payload("Edit applied", running + 115, "edit_file")),
+    ]
+    for i, (step_type, status, err, payload) in enumerate(rows):
+        con.execute(
+            "INSERT INTO steps(idx, step_type, status, metadata, error_details, step_payload, step_format) "
+            "VALUES (?,?,?,?,?,?,0)", (base_idx + i, step_type, status, None, err, payload))
+    return len(rows)
+
+
 def build_usage_db(path: Path, conv_idx: int, days_ago: int, events) -> None:
-    """原生会话库（模型 + 毫秒级首字/流式耗时）与 brain transcript（token 账本）。"""
+    """原生会话库（模型 + 毫秒级首字/流式耗时 + 可读对话步骤）与 brain transcript（token 账本）。"""
     con = sqlite3.connect(str(path))
     try:
         con.execute("CREATE TABLE gen_metadata(idx INTEGER, data BLOB, size INTEGER)")
-        con.execute("CREATE TABLE steps(idx INTEGER, step_type INTEGER, metadata BLOB)")
+        con.execute("CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, "
+                    "metadata BLOB, error_details BLOB, step_payload BLOB, step_format INTEGER)")
         con.execute("CREATE TABLE trajectory_metadata_blob(data BLOB)")
         for i, (model, inp, out, cached, thoughts, ts, dur) in enumerate(events):
             first_ms = random.randint(1200, min(9000, max(1500, int(dur * 600))))
@@ -228,11 +293,12 @@ def build_usage_db(path: Path, conv_idx: int, days_ago: int, events) -> None:
             data = gen_record(model, inp, out, cached, thoughts, ts, i,
                               first_ms=first_ms, stream_ms=stream_ms, last_step=i - 1)
             con.execute("INSERT INTO gen_metadata(idx, data, size) VALUES (?,?,?)", (i, data, len(data)))
-            con.execute("INSERT INTO steps(idx, step_type, metadata) VALUES (?,?,?)",
-                        (i, 15, gen_step_meta(i, i, ts, ts + dur, ts + dur + 0.2)))
+            con.execute("INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (?,?,?,?,NULL)",
+                        (i, 15, 3, gen_step_meta(i, i, ts, ts + dur, ts + dur + 0.2)))
         project = ["alpha", "beta", "gamma"][conv_idx % 3]
         con.execute("INSERT INTO trajectory_metadata_blob(data) VALUES (?)",
                     (b"\x12#file:///home/demo/projects/" + project.encode(),))
+        build_demo_conversation_steps(con, len(events), conv_idx, NOW_TS - 3600 * 2 - conv_idx * 86400 - conv_idx * 3600)
         con.commit()
     finally:
         con.close()
@@ -313,10 +379,13 @@ def build_summaries(gemini: Path) -> None:
         db.unlink()
     con = sqlite3.connect(str(db))
     try:
-        con.execute("CREATE TABLE conversation_summaries(conversation_id TEXT, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT)")
+        con.execute("CREATE TABLE conversation_summaries(conversation_id TEXT, title TEXT, preview TEXT, "
+                    "step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT)")
         for i, (cid, title) in enumerate(CONV_TITLES):
-            con.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?)",
-                        (cid, title, "", 12 + i * 7, iso(NOW - timedelta(hours=6 + i * 9))))
+            project = ["alpha", "beta", "gamma"][i % 3]
+            ws = json.dumps(["file:///home/demo/projects/" + project])
+            con.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)",
+                        (cid, title, "", 12 + i * 7, iso(NOW - timedelta(hours=6 + i * 9)), ws))
         con.commit()
     finally:
         con.close()
