@@ -338,13 +338,10 @@ def _req_aggregate(rows) -> dict:
 
 
 
-def agy_request_log(days: int = 7, page: int = 1, size: int = 50, model: str = "",
-                    status: int = 0, account: str = "",
-                    switch_log: list | None = None) -> dict:
-    """逐请求日志（时间倒序）：token/成本来自会话日志，首字与总耗时来自原生库精确字段。"""
+def agy_request_log_rows(days: int = 7, model: str = "", status: int = 0,
+                         account: str = "", switch_log: list | None = None) -> tuple[list, dict]:
+    """过滤后的全量请求行（时间倒序）及元信息，供请求日志分页与导出复用。"""
     days = max(0, min(3650, int(days)))
-    size = max(1, min(500, int(size)))
-    page = max(1, int(page))
     cutoff = 0.0 if days <= 0 else (datetime.now() - timedelta(days=days)).timestamp()
     paths = []
     for folder in mod_usage_hours._agy_conv_dirs():
@@ -403,6 +400,26 @@ def agy_request_log(days: int = 7, page: int = 1, size: int = 50, model: str = "
         for r in rows:
             r["account"] = ""
     rows.sort(key=lambda r: r["ts"], reverse=True)
+    return rows, {
+        "days": days,
+        "models": models,
+        "account_options": account_options,
+        "skipped_files": skipped_files,
+    }
+
+
+def agy_request_log(days: int = 7, page: int = 1, size: int = 50, model: str = "",
+                    status: int = 0, account: str = "",
+                    switch_log: list | None = None) -> dict:
+    """逐请求日志（时间倒序）：token/成本来自会话日志，首字与总耗时来自原生库精确字段。"""
+    size = max(1, min(500, int(size)))
+    page = max(1, int(page))
+    rows, meta = agy_request_log_rows(days=days, model=model, status=status,
+                                      account=account, switch_log=switch_log)
+    days = meta["days"]
+    models = meta["models"]
+    account_options = meta["account_options"]
+    skipped_files = meta["skipped_files"]
     total = len(rows)
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)

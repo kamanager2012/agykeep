@@ -137,3 +137,4 @@ cc-switch 会检测 `GEMINI*` / `GOOGLE_GEMINI*` 等环境变量，因为 agy �
   - 提示词目标为 `~/.gemini/config/AGENTS.md`；检测到 `GEMINI.md` 等其它全局规则文件时只提示不接管。
   - 未做 MCP 的 JSON 双视图 / 粘贴配置（先做表单 + 模板 + 从原生文件导入）；Skills 管理仍留待二期单独评审；§3.2–§3.5 未开始。
 - **v1.7.1（2026-12-29）**：实现 §3.4 只读版环境变量覆盖检测（`agykeep/envcheck.py`）：`netcheck` / `doctor` / 诊断弹窗均展示，值脱敏、只给建议、不改 shell 配置。
+- **v1.7.2（2026-12-29）**：实现 §3.3 第一步「用量导出」（`agykeep/usage_export.py`、`GET /api/usage/export`）——CSV 仅请求日志（UTF-8 BOM、防公式注入），xlsx 含总览 / 请求日志 / 供应商 / 模型 / 每日统计（标准库最小 OOXML，中英双语）；复用 `request_log.agy_request_log_rows()`，支持当前筛选 / 全部历史 / 24 小时模式。未做热力图与自定义定价，留待后续小步提交。

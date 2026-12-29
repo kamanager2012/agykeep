@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 459](https://img.shields.io/badge/tests-459%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 466](https://img.shields.io/badge/tests-466%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -119,6 +119,10 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
   token 与时间来自 agy 会话日志 `transcript_full.jsonl`，模型和毫秒级首字 / 流式耗时来自会话库
   `steps` + `gen_metadata`，与 cc-switch 的 agy 导入同源（见 NOTICE）。缓存写入 agy 不记录（—），
   成本按公开价目表折算；速度 / 首字 / 总耗时不是代理实测，统一标 ≈。
+- **用量导出**：用量统计 / 请求日志页右上「导出」可下载 **CSV**（仅请求日志，UTF-8 带 BOM）或
+  **Excel `.xlsx`**（总览 / 请求日志 / 供应商 / 模型 / 每日统计，标准库生成、无新依赖），可选
+  「当前筛选」或「全部历史」（请求日志页会带上时间 / 模型 / 状态码 / 账号筛选）。导出只在本机生成，
+  不含登录凭据、提示词或对话正文；CSV 对 `= + - @` 开头的文本做防公式注入处理。
 - **重启会话选择器**：点「重启 agy 会话」先列出正在运行的 herdr / tmux / 裸终端会话（目录、推断的对话、
   pid），可只重启勾选的窗口；也能搜索历史会话，按 `agy --conversation <ID>` 在新窗口用当前账号续接，
   不用再赌 `agy -c` 会接哪一条。
@@ -305,8 +309,8 @@ agykeep serve --open        # 或者只开浏览器标签页
 | --- | --- |
 | 仪表盘 | 账号健康环、额度族卡、最佳账号推荐（Gemini / Claude / 均衡）、当前账号额度、对话续接 |
 | 账号 | 分组 / 标签 / 筛选、卡片或列表、`⋯` 与点击表头排序、>12 自动分页、目标选择（cli / desktop / ide / all）+ 切号前确认与结果明细、详情（GCP 模式 / settings.json 预览 / 预检） |
-| 请求日志 | 逐请求账本（请求日志 / 供应商 / 模型三个页签）：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 / 总耗时 / 状态码；按模型、时间、状态码筛选，分页，点行看请求详情并回会话，列可开关 |
-| 用量统计 | 趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照 |
+| 请求日志 | 逐请求账本（请求日志 / 供应商 / 模型三个页签）：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 / 总耗时 / 状态码；按模型、时间、状态码筛选，分页，点行看请求详情并回会话，列可开关；右上可导出 CSV / Excel（当前筛选或全部历史） |
+| 用量统计 | 趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照；右上可导出 CSV（仅请求日志）/ Excel（总览、请求日志、供应商、模型、每日统计） |
 | 扩展 | MCP 服务器：表单 / 模板添加、开关、编辑、删除、从 `mcp_config.json` 导入未纳管条目、不一致提醒与重新同步；提示词：预设增删改、同时只启用一条、可逆启停（先存「原始提示词」再覆盖，停用恢复原文件）、导入当前 `AGENTS.md`、其他全局规则文件提示 |
 | 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
@@ -450,7 +454,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（459 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（466 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

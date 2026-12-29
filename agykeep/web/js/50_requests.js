@@ -460,6 +460,9 @@ function renderRequests() {
       '<div><h1 class="am-page-title">' + L('请求日志', 'Request Logs') + '</h1>' +
         '<div class="am-page-sub">' + L('逐请求账本 · 来自 agy 会话日志 · 一条模型请求一行',
           'Per-request ledger · from the agy session log · one row per model request') + '</div></div>' +
+      '<div class="am-head-actions">' +
+        '<button class="am-btn-ghost" onclick="openUsageExport(\'requests\')">' + L('导出', 'Export') + '</button>' +
+      '</div>' +
     '</div>' + tabs + body +
     (REQ.tab === 'logs' ? '<div class="req-note">' + esc(REQ_NOTE) + '</div>' : '') +
     (REQ.detail ? reqDetailHtml(REQ.detail) : '');

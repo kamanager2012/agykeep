@@ -31,6 +31,7 @@ from . import state as mod_state
 from . import switch as mod_switch
 from . import targets as mod_targets
 from . import update as mod_update
+from . import usage_export as mod_usage_export
 from . import usage_hours as mod_usage_hours
 from . import util as mod_util
 from . import vault as mod_vault
@@ -149,11 +150,13 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 return False
         return True
 
-    def _send(self, status: int, body: bytes, ctype: str):
+    def _send(self, status: int, body: bytes, ctype: str, extra_headers: dict | None = None):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for key, val in (extra_headers or {}).items():
+            self.send_header(key, val)
         for key, val in mod_conversations.security_headers().items():
             self.send_header(key, val)
         self.end_headers()
@@ -299,6 +302,47 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     store = copy.deepcopy(working)
                 quotas = mod_quota.cached_quotas(store)
                 self._json(mod_usage_hours.usage_payload(store, quotas, days=days, hours=hours))
+            elif path.path == "/api/usage/export":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                fmt = (qs.get("format") or "csv").strip().lower()
+                if fmt not in ("csv", "xlsx"):
+                    self._json({"error": "format 只支持 csv 或 xlsx"}, 400)
+                    return
+                hours = 0
+                try:
+                    raw_days = (qs.get("days") or "7").strip().lower()
+                    days = 0 if raw_days in ("all", "0", "全部") else max(1, min(3650, int(raw_days)))
+                    raw_hours = (qs.get("hours") or "").strip()
+                    if raw_hours:
+                        hours = max(1, min(24, int(raw_hours)))
+                except ValueError:
+                    days, hours = 7, 0
+                model = (qs.get("model") or "").strip()
+                account = (qs.get("account") or "").strip()
+                try:
+                    status = int(qs.get("status") or 0)
+                except ValueError:
+                    status = 0
+                if (qs.get("scope") or "").strip().lower() == "all":
+                    days, hours, model, status, account = 0, 0, "", 0, ""
+                with mod_util.file_lock():
+                    store = copy.deepcopy(mod_accounts.get_store())
+                timeline = mod_update.request_account_timeline(store)
+                try:
+                    result = mod_usage_export.build_export(
+                        days=days, hours=hours, model=model, status=status,
+                        account=account, switch_log=timeline,
+                        lang=(qs.get("lang") or "zh").strip().lower(), fmt=fmt)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                mod_conversations.audit_log(
+                    "usage_export", format=fmt, days=result["days"], hours=result["hours"],
+                    filtered=bool(model or status or account), rows=len(result["rows"]))
+                self._send(
+                    200, result["data"], result["content_type"],
+                    extra_headers={"Content-Disposition":
+                                   'attachment; filename="%s"' % result["filename"]})
             elif path.path == "/api/settings":
                 with mod_util.file_lock():
                     store = copy.deepcopy(mod_accounts.get_store())

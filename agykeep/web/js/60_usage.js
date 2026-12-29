@@ -390,6 +390,7 @@ function renderUsage() {
       '<div><h1 class="am-page-title">用量统计</h1>' +
       '<div class="am-page-sub">来自 agy 会话库 gen_metadata · 成本按公开 API 单价估算，订阅账号实际不按 token 计费</div></div>' +
       '<div class="am-head-actions"><span class="seg">' + rangeSeg + '</span>' +
+      '<button class="am-btn-ghost" onclick="openUsageExport(\'usage\')">' + L('导出', 'Export') + '</button>' +
       '<button class="am-btn-primary" onclick="loadUsage()">刷新</button></div>' +
     '</div>' +
     tabBar +
@@ -463,5 +464,97 @@ function renderUsage() {
       + '逐条调用与失败排查在 <a href="#/requests" style="color:var(--cyan)">请求日志</a>；'
       + '每个账号的额度在 <a href="#/accounts" style="color:var(--cyan)">账号</a>。</div></div>'
     ) : '');
+}
+
+/* ---- 用量 / 请求日志导出（CSV / XLSX，v1.7.2） ---- */
+function usageExportCurrentLabel(source) {
+  if (source === 'requests') {
+    const bits = [REQ.days === 0 ? L('全部时间', 'all time')
+      : L('近 ' + REQ.days + ' 天', 'last ' + REQ.days + ' days')];
+    if (REQ.model) bits.push(L('模型', 'model') + ': ' + REQ.model);
+    if (REQ.status) bits.push(L('状态码', 'status') + ': ' + REQ.status);
+    if (REQ.account) bits.push(L('账号', 'account') + ': ' + REQ.account);
+    return bits.join(' · ');
+  }
+  if (USAGE.hours) return L('近 ' + USAGE.hours + ' 小时', 'last ' + USAGE.hours + ' hours');
+  if (USAGE.days === 0) return L('全部历史', 'all history');
+  if (USAGE.days === 1) return L('今日', 'Today');
+  return L('近 ' + USAGE.days + ' 天', 'last ' + USAGE.days + ' days');
+}
+function usageExportParams(source, scope, format) {
+  const p = new URLSearchParams();
+  p.set('format', format);
+  p.set('lang', UI_LANG === 'en' ? 'en' : 'zh');
+  if (scope === 'all') {
+    p.set('scope', 'all');
+    return p;
+  }
+  if (source === 'requests') {
+    p.set('days', String(REQ.days));
+    if (REQ.model) p.set('model', REQ.model);
+    if (REQ.status) p.set('status', String(REQ.status));
+    if (REQ.account) p.set('account', REQ.account);
+  } else {
+    p.set('days', USAGE.days === 0 ? 'all' : String(USAGE.days));
+    if (USAGE.hours) p.set('hours', String(USAGE.hours));
+  }
+  return p;
+}
+function openUsageExport(source) {
+  source = source === 'requests' ? 'requests' : 'usage';
+  const curAll = source === 'requests'
+    ? (REQ.days === 0 && !REQ.model && !REQ.status && !REQ.account)
+    : (USAGE.days === 0 && !USAGE.hours);
+  const defaultFmt = source === 'requests' ? 'csv' : 'xlsx';
+  const opt = (name, val, checked, title, sub) =>
+    '<label class="ux-opt"><input type="radio" name="' + name + '" value="' + val + '"' +
+    (checked ? ' checked' : '') + '><span><b>' + title + '</b><small>' + sub + '</small></span></label>';
+  showModal(
+    '<button class="close" onclick="closeModal()">✕</button>' +
+    '<h3>' + L('导出用量数据', 'Export usage data') + '</h3>' +
+    '<div class="ux-label">' + L('格式', 'Format') + '</div>' +
+    opt('uxFormat', 'xlsx', defaultFmt === 'xlsx', 'Excel (.xlsx)',
+      L('含总览、请求日志、供应商、模型、每日统计', 'Overview, request log, providers, models, daily stats')) +
+    opt('uxFormat', 'csv', defaultFmt === 'csv', 'CSV (.csv)',
+      L('仅请求日志（UTF-8，Excel 可直接打开）', 'Request log only (UTF-8, opens in Excel)')) +
+    '<div class="ux-label" style="margin-top:12px">' + L('范围', 'Range') + '</div>' +
+    (curAll ? '' : opt('uxScope', 'current', true, L('当前筛选', 'Current filter'),
+      esc(usageExportCurrentLabel(source)))) +
+    opt('uxScope', 'all', curAll, L('全部历史', 'All history'),
+      L('忽略时间、模型、状态码与账号筛选', 'Ignore time, model, status, and account filters')) +
+    '<div class="notice" style="margin-top:12px">' +
+      L('导出只在本机生成并直接下载，不含登录凭据、提示词或对话正文；成本为按公开单价估算，不是官方账单。',
+        'Generated locally and downloaded directly; no credentials, prompts, or conversation content; costs are estimates from public prices, not an official bill.') +
+    '</div>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">' +
+      '<button class="am-btn-ghost" onclick="closeModal()">' + L('取消', 'Cancel') + '</button>' +
+      '<button class="am-btn-primary" onclick="runUsageExport(\'' + source + '\',this)">' +
+        L('导出', 'Export') + '</button>' +
+    '</div>');
+}
+async function runUsageExport(source, btn) {
+  const fmtEl = document.querySelector('input[name="uxFormat"]:checked');
+  const scopeEl = document.querySelector('input[name="uxScope"]:checked');
+  const format = fmtEl ? fmtEl.value : (source === 'requests' ? 'csv' : 'xlsx');
+  const scope = scopeEl ? scopeEl.value : 'all';
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = L('正在生成…', 'Generating…'); }
+  try {
+    const out = await apiBlob('/api/usage/export?' +
+      usageExportParams(source, scope, format).toString());
+    const url = URL.createObjectURL(out.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = out.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    closeModal();
+    toast(L('已导出：', 'Exported: ') + out.filename);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    toast(L('导出失败：', 'Export failed: ') + e.message, true);
+  }
 }
 

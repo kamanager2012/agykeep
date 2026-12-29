@@ -917,3 +917,12 @@
   .env-conf-h{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:12px}
   .env-conf-h .mono{word-break:break-all}
   .env-conf-d{font-size:11.5px;line-height:1.5;margin-top:3px;word-break:break-word}
+  /* ---- 用量导出弹窗（v1.7.2） ---- */
+  .ux-label{font-size:11.5px;color:var(--muted);margin-bottom:6px;letter-spacing:.03em}
+  .ux-opt{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);
+          border-radius:9px;background:var(--surface2);cursor:pointer;margin-bottom:6px}
+  .ux-opt input{margin-top:3px;accent-color:var(--blueb)}
+  .ux-opt span{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .ux-opt b{font-size:12.5px;font-weight:600}
+  .ux-opt small{font-size:11.5px;color:var(--muted);line-height:1.4;word-break:break-word}
+  .ux-opt:has(input:checked){border-color:var(--blue);background:var(--surface)}

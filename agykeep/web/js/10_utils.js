@@ -373,6 +373,39 @@ async function api(path, opts) {
   if (!r.ok || (j && j.error && j.ok === false)) throw new Error((j && j.error) || ('HTTP ' + r.status));
   return j;
 }
+async function apiBlob(path) {
+  // 带会话令牌下载二进制响应（导出文件）；401 时与 api() 一样自动刷新一次令牌。
+  const headers = new Headers();
+  headers.set('X-Agykeep-Token', window.__AGY_TOKEN__ || '');
+  let r;
+  try {
+    r = await fetch(path, { headers: headers });
+  } catch (e) {
+    showConnBanner();
+    throw new Error(L('无法连接本地服务：', 'Cannot reach the local service: ') + e.message);
+  }
+  hideConnBanner();
+  if (r.status === 401) {
+    let last = 0;
+    try { last = Number(sessionStorage.getItem('agy_auth_reload') || 0); } catch (e) {}
+    if (!last || Date.now() - last > 15000) {
+      try { sessionStorage.setItem('agy_auth_reload', String(Date.now())); } catch (e) {}
+      location.reload();
+      throw new Error('会话令牌已更新，正在重新载入…');
+    }
+  }
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status;
+    try {
+      const j = await r.json();
+      if (j && j.error) msg = j.error;
+    } catch (e) { /* 非 JSON 错误响应 */ }
+    throw new Error(msg);
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const m = /filename="([^"]+)"/.exec(cd);
+  return { blob: await r.blob(), filename: m ? m[1] : 'agykeep-export' };
+}
 function postJSON(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                      body: JSON.stringify(body || {}) });

@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 459](https://img.shields.io/badge/tests-459%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 466](https://img.shields.io/badge/tests-466%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -143,6 +143,12 @@ written back to the service.
   are hidden by default). The account column is an **estimate** derived from this tool's switch
   history by time window (the session log has no account field, so switches made elsewhere cannot be
   attributed).
+- **Usage export** — the Export button on the Usage and Request Logs pages downloads **CSV**
+  (request log only, UTF-8 with BOM) or **Excel `.xlsx`** (Overview / Request Log / Providers /
+  Models / Daily Stats, generated with the standard library and no new dependencies), scoped to the
+  current filter or all history (the Request Logs page includes its time / model / status / account
+  filters). Exports are generated locally and contain no credentials, prompts, or conversation
+  content; CSV cells starting with `= + - @` are guarded against formula injection.
   Tokens and timestamps come from the agy session log `transcript_full.jsonl`; models and
   millisecond first-token / streaming durations come from the conversation store (`steps` +
   `gen_metadata`) — the same source cc-switch uses for agy (see NOTICE). agy does not record cache
@@ -357,8 +363,8 @@ agykeep serve --open        # or just open a browser tab
 | --- | --- |
 | Dashboard | Account health ring, quota family cards, best-account picks (Gemini / Claude / balanced), current-account quota, conversation resume |
 | Accounts | Groups / tags / filters, card or list view, `⋯` & clickable-header sorting, >12 auto-pagination, target picker (cli / desktop / ide / all) + pre-switch confirmation and result summary, details (GCP mode / settings.json preview / preflight) |
-| Request Logs | Per-request ledger (Request Logs / Providers / Models tabs): time / app / provider / model / cost / new input / output / cache hit / cache write / hit rate / speed / TTFT / duration / status code; filter by model, window and status, paginated, click a row for request details and a link back to the conversation, toggle columns |
-| Usage | Trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots |
+| Request Logs | Per-request ledger (Request Logs / Providers / Models tabs): time / app / provider / model / cost / new input / output / cache hit / cache write / hit rate / speed / TTFT / duration / status code; filter by model, window and status, paginated, click a row for request details and a link back to the conversation, toggle columns; Export button for CSV / Excel (current filter or all history) |
+| Usage | Trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots; Export button for CSV (request log only) or Excel (Overview, Request Log, Providers, Models, Daily Stats) |
 | Extensions | MCP servers: add via form / template, toggle, edit, delete, import unmanaged entries from `mcp_config.json`, out-of-sync notice and resync; Prompts: CRUD presets, one active at a time, reversible enable/disable (original saved as “Raw prompt”, restored on disable), import current `AGENTS.md`, notice for other global rule files |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
@@ -518,7 +524,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 459 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 466 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

@@ -5,6 +5,14 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.2（用量导出：CSV / Excel .xlsx，当前筛选或全部历史）
+
+- **导出入口**：用量统计页与请求日志页右上新增「导出」按钮，弹窗可选格式（`Excel (.xlsx)` / `CSV (.csv)`）和范围（「当前筛选」或「全部历史」；请求日志页会把当前的时间 / 模型 / 状态码 / 账号筛选一并带入，选「全部历史」则忽略所有筛选）。
+- **CSV**：仅请求日志（时间、时间戳、账号估算、模型、模型显示名、状态码、新增输入 / 缓存命中 / 缓存写入 / 输出、命中率、首字 / 总耗时 / 速度、成本及分项），UTF-8 带 BOM 方便 Excel 打开中文；以 `= + - @` 开头的文本加前导单引号，防 CSV 公式注入。
+- **Excel `.xlsx`**：用标准库 `zipfile` 生成最小 OOXML（不引入任何新依赖），含「总览 / 请求日志 / 供应商 / 模型 / 每日统计」五个工作表（24 小时范围最后一个表为「时段统计」）；带表头样式、数字 / 金额 / 百分比格式、冻结首行、自动筛选与列宽；中英文表头与工作表名跟随界面语言。只读复用请求日志与 token 账本，成本仍为按公开单价估算。
+- **边界与隐私**：导出只在本机生成并直接下载，不含登录凭据、提示词、对话正文或内部会话 ID；新增 `GET /api/usage/export` 仍走 Host / Origin / 会话令牌校验，并在审计日志记录 `usage_export`（格式、范围、筛选布尔、行数，不记录导出内容）。
+- **代码**：新增 `agykeep/usage_export.py`，从 `request_log.py` 抽出 `agy_request_log_rows()` 供分页与导出共用；新增 `tests/test_usage_export.py`（7 项：CSV 内容与脱敏、xlsx 结构与数值、英文 / 全部历史、筛选与 24 小时模式、公式注入与空数据、API 鉴权与筛选透传、scope=all 与参数校验）；全量 `466` 项测试通过。
+
 ### 1.7.1（环境变量覆盖检测：只读找出会压过 agy 配置的 AGY_LLM_GATEWAY_* / 旧版 GEMINI_* 变量）
 
 - **新增只读环境变量检测**：`agykeep/envcheck.py` 检查 `AGY_LLM_GATEWAY_*`（URL / API_KEY / WIRE_PROTOCOL / MODELS / EXTRA_MODELS / HEADERS / CA_CERT / PROXY_URL / API_KEY_HELPER / CLIENT_CERT / CLIENT_KEY / TIER_*，以及任意未知 `AGY_LLM_GATEWAY_*`）与旧版 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`。这些变量会逐字段压过 `~/.gemini/config/config.json`，可能把 agy 请求导向第三方网关；本工具只检测并给建议，不联网、不修改任何 shell 启动文件。
