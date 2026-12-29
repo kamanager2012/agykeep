@@ -30,7 +30,7 @@ const EN_TEXT = {
   'agykeep · 账号管家': 'agykeep · Account Keeper',
   '仪表盘': 'Dashboard', '账号': 'Accounts', '请求日志': 'Request Logs',
   '选择账号': 'Select account', '全选账号': 'Select all accounts',
-  '用量统计': 'Usage', '设置': 'Settings', '浅色': 'Light', '深色': 'Dark',
+  '用量统计': 'Usage', '扩展': 'Extensions', '设置': 'Settings', '浅色': 'Light', '深色': 'Dark',
   '切换明暗主题': 'Toggle light/dark theme', '重启 agy 会话': 'Restart agy sessions',
   '你好，': 'Hello, ', '用户': 'User', '添加账号': 'Add account', '刷新配额': 'Refresh quotas',
   '个账号': ' accounts', '未知': 'Unknown', '综合加权': 'Weighted', '5H 滚动': '5H rolling',

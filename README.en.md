@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 437](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 453](https://img.shields.io/badge/tests-453%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -111,6 +111,7 @@ written back to the service.
 | **Multi-target & GCP** | `--target desktop/ide/all` syncs desktop state and IDE-compatible credentials; GCP pay-as-you-go project mode syncs `settings.json` |
 | **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics, `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
+| **Extensions** | Manage agy MCP servers (stdio / Streamable HTTP) and global prompt presets: import / templates / enable-disable / edit / delete; syncs to agy's `mcp_config.json` and `AGENTS.md` with pre-write backups and reversible restore (unmanaged entries untouched) |
 | **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, AES-256-GCM encrypted snapshots/backups, backup / rollback, CN/EN UI |
 
 - **One-command switching** — CLI (`agykeep use`), local Web UI, and desktop client window
@@ -179,6 +180,14 @@ written back to the service.
 - **Status line** — `agykeep statusline` can feed agy's statusLine.
 - **MCP** — expose account lookup, recommendation and quota queries to orchestrators such as
   Claude Code or Codex; no switching tool (switching is manual only). Not a proxy.
+- **Extensions (MCP servers / global prompts)** — the Web UI "Extensions" page manages agy's
+  `~/.gemini/config/mcp_config.json` (stdio / Streamable HTTP, templates fetch / time / memory /
+  sequential-thinking / context7, import unmanaged entries, toggle via `disabled: true`, delete)
+  and `~/.gemini/config/AGENTS.md` (prompt presets, one active at a time; the original content is
+  auto-saved as a “Raw prompt” with a baseline before the first enable, disabling restores it;
+  external edits are collected back into the active preset). Local files only, no network; every
+  overwrite is backed up to `<config dir>/backups/extensions/`, the library `extensions.json` is
+  `0600`, and MCP env / headers stay local and never enter logs or audit records.
 - **Parallel instances** — `agykeep run <account>` + `agykeep profile` run another account in
   an isolated `--gemini_dir`.
 - **Operations** — `doctor`, `backup` / `restore` (plaintext `0600 tar.gz` or passphrase-encrypted
@@ -346,6 +355,7 @@ agykeep serve --open        # or just open a browser tab
 | Accounts | Groups / tags / filters, card or list view, `⋯` & clickable-header sorting, >12 auto-pagination, target picker (cli / desktop / ide / all) + pre-switch confirmation and result summary, details (GCP mode / settings.json preview / preflight) |
 | Request Logs | Per-request ledger (Request Logs / Providers / Models tabs): time / app / provider / model / cost / new input / output / cache hit / cache write / hit rate / speed / TTFT / duration / status code; filter by model, window and status, paginated, click a row for request details and a link back to the conversation, toggle columns |
 | Usage | Trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots |
+| Extensions | MCP servers: add via form / template, toggle, edit, delete, import unmanaged entries from `mcp_config.json`, out-of-sync notice and resync; Prompts: CRUD presets, one active at a time, reversible enable/disable (original saved as “Raw prompt”, restored on disable), import current `AGENTS.md`, notice for other global rule files |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
 The header toggles light/dark theme, Chinese/English, and the Mini quick-switcher; when agy is running you can restart its sessions from the header. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
@@ -504,7 +514,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 437 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 453 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

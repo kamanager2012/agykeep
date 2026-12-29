@@ -15,6 +15,6 @@ document.addEventListener('keydown', e => {
 setInterval(() => {
   if (document.hidden) return;
   // 请求日志/用量页不跟着心跳重绘：翻页和滚动位置不该被后台刷新打断
-  refreshState(false, { keepPage: ROUTE === 'requests' || ROUTE === 'usage' }).catch(() => {});
+  refreshState(false, { keepPage: ROUTE === 'requests' || ROUTE === 'usage' || ROUTE === 'extensions' }).catch(() => {});
 }, 30000);
 boot();

@@ -43,6 +43,7 @@ from . import conversations as _conversations
 from . import server as _server
 from . import serve as _serve
 from . import profiles as _profiles
+from . import extensions as _extensions
 from . import cli as _cli
 from . import desktop as _desktop
 from . import service as _service
@@ -55,7 +56,7 @@ _MODULES = (
     _switch, _crypto, _vault, _targets, _preflight, _netcheck, _pick,
     _render, _web, _settings, _notify, _import_am, _update, _calls,
     _quota_stats, _usage_events, _request_log, _usage_hours, _conversations,
-    _server, _serve, _profiles, _cli, _desktop, _service, _mcp, _watch, _cli_main,
+    _server, _serve, _profiles, _extensions, _cli, _desktop, _service, _mcp, _watch, _cli_main,
 )
 _OWNERS: dict[str, _types.ModuleType] = {}
 for _mod in _MODULES:

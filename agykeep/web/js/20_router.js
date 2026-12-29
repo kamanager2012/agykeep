@@ -4,7 +4,7 @@ function currentRoute() {
   let h = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
   if (!h) h = qs.get('mini') === '1' ? 'mini' : 'dashboard';
   if (h === 'calls') h = 'requests';
-  return ['dashboard', 'accounts', 'requests', 'usage', 'settings', 'mini'].indexOf(h) >= 0 ? h : 'dashboard';
+  return ['dashboard', 'accounts', 'requests', 'usage', 'extensions', 'settings', 'mini'].indexOf(h) >= 0 ? h : 'dashboard';
 }
 function showPage(page) {
   ROUTE = page;
@@ -19,6 +19,7 @@ async function loadPage(page) {
   else if (page === 'accounts') await renderAccounts();
   else if (page === 'requests') await loadRequests();
   else if (page === 'usage') await loadUsage();
+  else if (page === 'extensions') await renderExtensions();
   else if (page === 'settings') await renderSettings();
   else if (page === 'mini') await renderMini();
   const qv = location.hash.split('?')[1] || '';

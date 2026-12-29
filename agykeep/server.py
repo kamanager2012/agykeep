@@ -15,6 +15,7 @@ from . import calls as mod_calls
 from . import cli as mod_cli
 from . import conversations as mod_conversations
 from . import credentials as mod_credentials
+from . import extensions as mod_extensions
 from . import import_am as mod_import_am
 from . import net as mod_net
 from . import netcheck as mod_netcheck
@@ -307,6 +308,8 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     "daemon": mod_conversations.agy_daemon_status_cached(),
                     "accounts": len(store["accounts"]),
                 })
+            elif path.path == "/api/extensions":
+                self._json(mod_extensions.extensions_payload())
             elif path.path == "/api/account/token":
                 qs = dict(urllib.parse.parse_qsl(path.query or ""))
                 aid = qs.get("id") or ""
@@ -931,6 +934,31 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                             "started": started["started"],
                             "already_running": started["already_running"],
                             "pending": started["pending"]})
+            elif path == "/api/extensions/mcp":
+                payload = self._body()
+                try:
+                    result = mod_extensions.mcp_action(payload)
+                except mod_extensions.ExtensionError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+                action = str(payload.get("action") or "")
+                names = payload.get("names")
+                mod_conversations.audit_log(
+                    "ext_mcp_" + action,
+                    name=str(payload.get("name") or "")[:64],
+                    names=",".join(str(n) for n in names)[:180] if isinstance(names, list) else "")
+                self._json(dict({"ok": True}, **result))
+            elif path == "/api/extensions/prompts":
+                payload = self._body()
+                try:
+                    result = mod_extensions.prompts_action(payload)
+                except mod_extensions.ExtensionError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+                action = str(payload.get("action") or "")
+                mod_conversations.audit_log(
+                    "ext_prompt_" + action,
+                    id=str(payload.get("id") or "")[:32],
+                    name=str(payload.get("name") or "")[:80])
+                self._json(dict({"ok": True}, **result))
             elif path == "/api/settings":
                 payload = self._body()
                 updates = {}

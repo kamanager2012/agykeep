@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.0（扩展管理：MCP 服务器与全局提示词，借鉴 cc-switch 的扩展页）
+
+- **新增「扩展」页**：顶部导航新增「扩展」，分「MCP 服务器」「提示词」两个子页签（中英双语）。新增 `GET /api/extensions`、`POST /api/extensions/mcp`、`POST /api/extensions/prompts`，沿用回环监听 + 会话令牌 + Host / Origin / Sec-Fetch-Site 校验；变更写审计日志（只记名称 / id，不记正文、配置或密钥）。
+- **MCP 服务器管理**：库 `<配置目录>/extensions.json`（`0600`）保存配置与启用状态，按开关同步到 `~/.gemini/config/mcp_config.json` 的 `mcpServers`。支持 stdio（`command` / `args` / `env`）与 Streamable HTTP（`url` / `headers`，拒绝旧版 `/sse` 端点），拒绝非法名称 / 地址 / 环境变量 / 请求头；内置模板（fetch / time / memory / sequential-thinking / context7）；可从原生文件导入未纳管条目（同名只同步启用状态、配置以库为准）；关闭写 `disabled: true` 并保留条目（与 `agy mcp disable` 一致），删除时移除条目；保留未纳管条目、未知字段与其它顶层键；原生文件不是合法 JSON 时只提示并拒绝覆盖；与原生文件不一致时提示并可一键「重新同步」。每次覆盖前把旧文件备份到 `backups/extensions/`（保留最近 20 份，不计入 `/api/backups` 的 tar 列表）。
+- **全局提示词管理**：管理 `~/.gemini/config/AGENTS.md`。预设增删改查（名称 / 说明 / Markdown 正文；正文上限 100 KB，超过 agy 24 KB 单文件上限时标记并需确认）；同时只启用一条；首次启用把原文件内容自动存成「原始提示词」预设并记录基线，停用后恢复原样（原先不存在则删除文件）；外部编辑器改动会收回启用中的预设；编辑启用中的预设立即覆盖目标文件；启用中不可删除；「导入当前文件」把现有 `AGENTS.md` 存为预设且不改文件；检测到 `~/.gemini/config/GEMINI.md` 等其它全局规则文件时提示（agy 会一并加载，本页只管理 `AGENTS.md`）。
+- **失败回滚与损坏保护**：原生文件写入成功但库保存失败时自动还原原生文件；扩展库或目标文件损坏时给出错误提示并拒绝覆盖。
+- **文档**：新增 `docs/design/cc-switch-review-2026-12.md`（cc-switch v4.0.65 功能梳理与借鉴清单）；README / README.en 增补「扩展」页说明。
+- **测试**：新增 `tests/test_extensions.py`（16 项：MCP 校验 / 落盘与保留未纳管 / 开关与删除 / 导入 / 重新同步 / 损坏文件保护 / 回滚；提示词 CRUD、外部编辑回收、原始内容自动保存与基线恢复、超过 24 KB 标记；接口与令牌守卫）；全量 `453` 项测试通过。
+
 ### 1.6.6（浅色主题修正：残留黑色底块改白底，表单 / 开关 / 提示可读性）
 
 - **修复浅色主题下仍为黑色的底块**：新增主题变量 `--input` / `--toggle-bg` / `--toggle-knob` / `--toast-bg` / `--toast-border` / `--toast-shadow`（深色保持原值，浅色切为白底）。账号详情弹窗的优先级 / 备注 / 分组 / 标签输入框、加密备份与口令恢复的密码框、添加账号「完整恢复 / 批量粘贴」文本域、`.ta` / `.prio input`、设置页关闭态开关、toast 提示与 `.modal .code` 代码块不再写死 `#0d1119` / `#20222b`。

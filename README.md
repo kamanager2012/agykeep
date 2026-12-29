@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 437](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 453](https://img.shields.io/badge/tests-453%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -94,6 +94,7 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 | **多端与 GCP** | `--target desktop/ide/all` 同步桌面端状态与 IDE 兼容凭据；GCP pay-as-you-go 项目模式自动同步 `settings.json` |
 | **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断、`pick` 终端选号、`use --json` 脚本输出 |
 | **集成** | MCP 工具、并行实例、桌面客户端窗口（均不涉及自动切号） |
+| **扩展管理** | MCP 服务器（stdio / Streamable HTTP）与全局提示词预设：导入 / 模板 / 开关 / 编辑 / 删除；同步到 agy 的 `mcp_config.json` 与 `AGENTS.md`，写前备份、可逆恢复（不覆盖未纳管条目） |
 | **风险与安全** | 不反代 / 不共享 / 无遥测、回环监听 + 会话令牌、AES-256-GCM 加密快照/备份、备份 / 回滚、中英双语 |
 
 - **一键切换**：CLI（`agykeep use`）、本地 Web UI 与桌面客户端窗口（卡片 / 列表双视图）。
@@ -138,6 +139,12 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
   账号详情与「设置 → 账号」展示当前模式与 `settings.json` 只读预览，导入 / 登录添加 GCP 凭据时给出明确提示。
 - **单行状态**：`agykeep statusline` 可接到 agy 的 statusLine。
 - **MCP**：给 Claude Code / Codex 之类的编排器提供查号、推荐和额度查询工具；不提供切号工具（切号必须人工执行）。
+- **扩展管理（MCP 服务器 / 全局提示词）**：Web UI「扩展」页统一管理 agy 的
+  `~/.gemini/config/mcp_config.json`（stdio / Streamable HTTP，模板 fetch / time / memory / sequential-thinking / context7，
+  可导入未纳管条目、开关写 `disabled: true`、删除）与 `~/.gemini/config/AGENTS.md`（提示词预设库，同时只启用一条；
+  首次启用自动把原有内容存为「原始提示词」并记录基线，停用恢复原样；外部编辑自动收回启用中的预设）。
+  只读写本机文件、不联网；每次覆盖前把旧文件备份到 `<配置目录>/backups/extensions/`，库文件 `extensions.json` 为 `0600`；
+  MCP 的 env / headers 只保存在本机、不进日志或审计。
 - **并行实例**：`agykeep run <账号>` + `agykeep profile` 用独立 `--gemini_dir`
   再跑一个账号，互不影响。
 - **运维**：`doctor` 自检、`backup` / `restore`（明文 `0600 tar.gz` 或 `--encrypt` 口令加密）、`snapshots` 快照管理、
@@ -298,6 +305,7 @@ agykeep serve --open        # 或者只开浏览器标签页
 | 账号 | 分组 / 标签 / 筛选、卡片或列表、`⋯` 与点击表头排序、>12 自动分页、目标选择（cli / desktop / ide / all）+ 切号前确认与结果明细、详情（GCP 模式 / settings.json 预览 / 预检） |
 | 请求日志 | 逐请求账本（请求日志 / 供应商 / 模型三个页签）：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 / 总耗时 / 状态码；按模型、时间、状态码筛选，分页，点行看请求详情并回会话，列可开关 |
 | 用量统计 | 趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照 |
+| 扩展 | MCP 服务器：表单 / 模板添加、开关、编辑、删除、从 `mcp_config.json` 导入未纳管条目、不一致提醒与重新同步；提示词：预设增删改、同时只启用一条、可逆启停（先存「原始提示词」再覆盖，停用恢复原文件）、导入当前 `AGENTS.md`、其他全局规则文件提示 |
 | 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
 页面右上角可切换明暗主题、中英文与「速切小窗」；检测到 agy 在跑时可一键「重启 agy 会话」。浅色主题下表单输入框、关闭态开关、toast 提示与对话框统一为白底，不再出现黑色底块。
@@ -440,7 +448,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（437 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（453 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。
