@@ -153,6 +153,19 @@ def cmd_doctor(_args) -> int:
             print(mod_core.green("  额度缓存          ") + "全部账号已有缓存")
     print("  额度来源          官方 agy -p /usage（手动触发）")
     print(f"  agy 进程          {len(mod_switch.agy_running())} 个")
+    try:
+        from . import envcheck as mod_envcheck
+        ec = mod_envcheck.check_env()
+        if ec["conflicts"]:
+            names = ", ".join(c["var"] for c in ec["conflicts"][:4])
+            if len(ec["conflicts"]) > 4:
+                names += " …"
+            print(mod_core.yellow("  环境变量覆盖      ") +
+                  "%d 个会压过 agy 配置的变量: %s（详见 agykeep netcheck）" % (len(ec["conflicts"]), names))
+        else:
+            print(mod_core.green("  环境变量覆盖      ") + "未发现 AGY_LLM_GATEWAY_* / GEMINI_* 覆盖变量")
+    except Exception as exc:
+        print(mod_core.dim("  环境变量覆盖      ") + "检测失败: " + str(exc)[:100])
     keyring = mod_credentials.keyring_tool()
     print(f"  平台              {mod_util.platform_tag()}")
     print(f"  钥匙串工具        {keyring or '不可用（无可用钥匙串工具时 agy 仍使用文件凭据）'}")

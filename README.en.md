@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 453](https://img.shields.io/badge/tests-453%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 459](https://img.shields.io/badge/tests-459%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -109,7 +109,7 @@ written back to the service.
 | **Quota & usage** | Official `agy -p /usage` 5-hour + weekly pools, reset countdowns, per-request ledger and token usage |
 | **Ledger & monitoring** | Per-request log, token usage, cost estimates, usage analytics, single-line status |
 | **Multi-target & GCP** | `--target desktop/ide/all` syncs desktop state and IDE-compatible credentials; GCP pay-as-you-go project mode syncs `settings.json` |
-| **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics, `pick` terminal picker, `use --json` for scripts |
+| **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics (plus environment override check), `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
 | **Extensions** | Manage agy MCP servers (stdio / Streamable HTTP) and global prompt presets: import / templates / enable-disable / edit / delete; syncs to agy's `mcp_config.json` and `AGENTS.md` with pre-write backups and reversible restore (unmanaged entries untouched) |
 | **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, AES-256-GCM encrypted snapshots/backups, backup / rollback, CN/EN UI |
@@ -168,7 +168,11 @@ written back to the service.
   `modelProvider="gemini"`); a consumer and different GCP-project accounts for the same email coexist.
 - **Preflight, diagnostics & terminal UX** — `agykeep preflight [account]` is a read-only check of
   running sessions / keyring / sync targets / writable credentials; `agykeep netcheck` only performs
-  DNS, TCP and TLS handshakes plus local log scanning (**no HTTP requests, no credentials**);
+  DNS, TCP and TLS handshakes plus local log scanning (**no HTTP requests, no credentials**) and a
+  read-only check for environment variables that override agy config (`AGY_LLM_GATEWAY_*`, legacy
+  `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`, from the current process and shell startup files;
+  values are masked and only `unset` / manual-edit advice is shown — rc files are never modified);
+  `doctor` reports it too;
   `agykeep pick` is a pure-stdlib terminal TUI picker; `agykeep use <account> --json` emits redacted
   JSON for scripts (without launching agy). The Web UI's Settings → General → Security & diagnostics
   panel provides preflight, network diagnostics, encrypted snapshots and backup management; account cards,
@@ -269,7 +273,7 @@ agykeep use 2             # switch to account #2 and resume the latest conversat
 | `agykeep use 2 --target desktop --target ide` | Sync desktop state / IDE-compatible files (`--target all` for both; `cli` is always written) |
 | `agykeep use 2 --switch-only --json` | Switch only and print redacted JSON (no agy launch, no tokens/credentials) |
 | `agykeep preflight [account]` | Read-only checks: disabled/scope/credential writability/running sessions/keyring/sync targets (`--json`) |
-| `agykeep netcheck` | DNS/TCP/TLS handshake + local log diagnosis (`--no-connect` for local checks only; no HTTP requests) |
+| `agykeep netcheck` | DNS/TCP/TLS handshake + local log diagnosis + environment override check (`--no-connect` for local checks only; no HTTP requests) |
 | `agykeep pick` | Terminal TUI account picker and switch (↑/↓ or j/k, Enter, q; stdlib only) |
 | `agykeep snapshots [list\|restore <file> --force\|prune --keep N]` | List / restore / prune encrypted pre-switch snapshots (`--json`) |
 | `agykeep conversations` | List local conversations (`conversation_summaries.db`) |
@@ -514,7 +518,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 453 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 459 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

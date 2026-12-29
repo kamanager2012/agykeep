@@ -5,6 +5,13 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.1（环境变量覆盖检测：只读找出会压过 agy 配置的 AGY_LLM_GATEWAY_* / 旧版 GEMINI_* 变量）
+
+- **新增只读环境变量检测**：`agykeep/envcheck.py` 检查 `AGY_LLM_GATEWAY_*`（URL / API_KEY / WIRE_PROTOCOL / MODELS / EXTRA_MODELS / HEADERS / CA_CERT / PROXY_URL / API_KEY_HELPER / CLIENT_CERT / CLIENT_KEY / TIER_*，以及任意未知 `AGY_LLM_GATEWAY_*`）与旧版 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`。这些变量会逐字段压过 `~/.gemini/config/config.json`，可能把 agy 请求导向第三方网关；本工具只检测并给建议，不联网、不修改任何 shell 启动文件。
+- **来源与脱敏**：同时检查当前进程环境与 shell 启动文件（`~/.bashrc` / `.bash_profile` / `.profile` / `.zshrc` / `.zshenv` / `.zprofile`、fish `config.fish`、`~/.config/environment.d/*.conf`、`/etc/environment`），标出行号；API Key / Token / Headers 等整值隐藏为「[已脱敏 · N 字符]」，URL 去掉账号密码与查询串，所有输出与审计都不会包含原值。
+- **接入位置**：`agykeep netcheck` 新增「环境变量覆盖」段落与 `env` 字段（JSON 输出包含 `env.conflicts` / `hints` / `files_scanned` / `scanned_files`）；`agykeep doctor` 增加一行提示；Web UI「设置 → 通用 → 安全与诊断 → 网络 / 代理 / 地区诊断」新增只读卡片（变量、脱敏值、来源、影响、处理建议），并同步到诊断提示。
+- **测试**：新增 `tests/test_env_conflicts.py`（6 项：无冲突/空变量、进程环境脱敏与顺序、shell 文件行号与不泄露密钥、默认启动文件只读扫描、netcheck 嵌入报告、CLI 输出不泄露）；全量 `459` 项测试通过。
+
 ### 1.7.0（扩展管理：MCP 服务器与全局提示词，借鉴 cc-switch 的扩展页）
 
 - **新增「扩展」页**：顶部导航新增「扩展」，分「MCP 服务器」「提示词」两个子页签（中英双语）。新增 `GET /api/extensions`、`POST /api/extensions/mcp`、`POST /api/extensions/prompts`，沿用回环监听 + 会话令牌 + Host / Origin / Sec-Fetch-Site 校验；变更写审计日志（只记名称 / id，不记正文、配置或密钥）。

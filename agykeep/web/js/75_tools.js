@@ -125,8 +125,8 @@ function openNetcheck() {
     '<button class="close" onclick="closeModal()">✕</button>' +
     '<h3>' + L('网络 / 代理 / 地区诊断', 'Network / proxy / region diagnostics') + '</h3>' +
     '<div class="notice" style="margin-top:0">' +
-      L('只做 DNS、TCP 与到 Google 官方端点的 TLS 握手（直连 / HTTP CONNECT 代理）及本机 agy 日志扫描；不发任何 HTTP 请求、不带凭据，代理账号密码会脱敏。',
-        'Only DNS, TCP and TLS handshakes to official Google endpoints (direct / HTTP CONNECT proxy) plus local agy log scanning; no HTTP requests, no credentials, and proxy credentials are masked.') +
+      L('只做 DNS、TCP 与到 Google 官方端点的 TLS 握手（直连 / HTTP CONNECT 代理）、本机 agy 日志扫描，并只读检查会压过 agy 配置的环境变量；不发任何 HTTP 请求、不带凭据，代理账号密码与变量值会脱敏。',
+        'Only DNS, TCP and TLS handshakes to official Google endpoints (direct / HTTP CONNECT proxy), local agy log scanning, and a read-only check for environment variables overriding agy config; no HTTP requests, no credentials, and proxy credentials / variable values are masked.') +
     '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">' +
       '<button class="am-btn-primary" onclick="runNetcheck(this, false)">' +
@@ -181,6 +181,34 @@ function renderNetcheck(r) {
                 : '<span style="color:var(--red)">✗ ' + esc(t.error || '') + '</span>') +
           '</td></tr>';
       }).join('') + '</tbody></table>';
+  }
+  const envr = r.env || {};
+  const envConf = envr.conflicts || [];
+  html += '<h2 style="margin-top:14px;font-size:13px">' +
+    L('环境变量覆盖（只读）', 'Environment overrides (read-only)') + '</h2>';
+  if (!envConf.length) {
+    html += '<div class="notice" style="margin-top:4px">' +
+      L('未发现会压过 agy 配置的 AGY_LLM_GATEWAY_* / GEMINI_* 变量（扫描 ' + (envr.files_scanned || 0) + ' 份启动文件）',
+        'No AGY_LLM_GATEWAY_* / GEMINI_* variables overriding agy config (' + (envr.files_scanned || 0) + ' startup file(s) scanned)') + '</div>';
+  } else {
+    html += '<div class="env-confs">' + envConf.map(c => {
+      const src = [];
+      if (c.in_process) src.push(L('当前进程', 'process'));
+      (c.files || []).forEach(f => src.push(esc(f.path) + ':' + esc(f.line)));
+      const advice = (c.advice || []).length
+        ? '<div class="muted env-conf-d">' + L('处理：', 'Fix: ') +
+          esc((c.advice || []).join(L('；', '; '))) + '</div>' : '';
+      return '<div class="env-conf">' +
+        '<div class="env-conf-h"><span class="mono">' + esc(c.var) + '</span>' +
+          '<span class="mono muted">' + esc(c.value || '—') + '</span>' +
+          '<span class="muted">' + L('来源：', 'Source: ') + (src.join(' · ') || '—') + '</span></div>' +
+        '<div class="muted env-conf-d">' + esc(c.impact || '') + '</div>' + advice +
+        '</div>';
+    }).join('') + '</div>';
+    (envr.hints || []).forEach(h => {
+      html += '<div class="notice" style="color:var(--amber);border-left-color:var(--amber)">' +
+        esc(h) + '</div>';
+    });
   }
   html += '<h2 style="margin-top:14px;font-size:13px">DNS</h2><table><thead><tr><th>Host</th><th>' +
     L('结果', 'Result') + '</th></tr></thead><tbody>' +

@@ -407,6 +407,25 @@ def cmd_netcheck(args) -> int:
             print("    %-14s %s  %s" % (p["var"], p["redacted"], state_txt))
     else:
         print(mod_core.dim("  代理环境变量") + " 未设置（HTTPS_PROXY / HTTP_PROXY / ALL_PROXY）")
+    envr = result.get("env") or {}
+    conflicts = envr.get("conflicts") or []
+    print()
+    if conflicts:
+        print(mod_core.yellow("  环境变量覆盖") + "  发现 %d 个会压过 agy 配置的变量" % len(conflicts))
+        for c in conflicts:
+            src = []
+            if c.get("in_process"):
+                src.append("当前进程")
+            for ref in c.get("files") or []:
+                src.append("%s:%s" % (ref.get("path"), ref.get("line")))
+            print("    %-32s %s %s" % (c["var"], c.get("value") or "",
+                                       mod_core.dim("(" + ", ".join(src) + ")" if src else "")))
+            print(mod_core.dim("      " + str(c.get("impact") or "")))
+        for hint in envr.get("hints") or []:
+            print(mod_core.dim("    " + hint))
+    else:
+        print(mod_core.dim("  环境变量覆盖") + " 未发现会压过 agy 配置的 AGY_LLM_GATEWAY_* / GEMINI_* 变量" +
+              mod_core.dim("（扫描 %d 份启动文件）" % envr.get("files_scanned", 0)))
     print()
     print(mod_core.dim("  DNS 解析"))
     for row in result["dns"]:

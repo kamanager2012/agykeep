@@ -14,6 +14,7 @@ import time
 import urllib.parse
 
 from . import calls as mod_calls
+from . import envcheck as mod_envcheck
 from . import util as mod_util
 
 GOOGLE_HOSTS = ("oauth2.googleapis.com", "cloudcode-pa.googleapis.com")
@@ -237,6 +238,7 @@ def _hints(result: dict) -> list[str]:
 
 
 def run_netcheck(timeout: float = 6.0, connect: bool = True, env: dict | None = None) -> dict:
+    isolated_env = env is not None
     env = dict(os.environ) if env is None else dict(env)
     timeout = max(1.0, min(30.0, float(timeout or 6.0)))
     proxies = proxy_config(env)
@@ -270,6 +272,7 @@ def run_netcheck(timeout: float = 6.0, connect: bool = True, env: dict | None = 
             endpoints.append({"host": host, "ok": False, "via": "", "tls": "",
                               "attempts": [], "attempted": False})
     logs = scan_logs()
+    env_report = mod_envcheck.check_env(env=(env if isolated_env else None))
     result = {
         "ok": all(e["ok"] for e in endpoints) if connect else all(d["ok"] for d in dns),
         "connect": connect,
@@ -278,9 +281,17 @@ def run_netcheck(timeout: float = 6.0, connect: bool = True, env: dict | None = 
         "dns": dns,
         "endpoints": endpoints,
         "logs": logs,
+        "env": env_report,
         "ts": int(time.time()),
     }
     result["hints"] = _hints(result)
+    if env_report.get("conflicts"):
+        names = ", ".join(c["var"] for c in env_report["conflicts"][:4])
+        if len(env_report["conflicts"]) > 4:
+            names += " …"
+        result["hints"].append(
+            "发现 %d 个环境变量会压过 agy 配置（%s）：在运行 agy 的 shell 里 unset，或从启动文件移除后重开终端"
+            % (len(env_report["conflicts"]), names))
     for p in proxies:
         p.pop("_raw", None)
     return result

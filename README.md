@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 453](https://img.shields.io/badge/tests-453%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 459](https://img.shields.io/badge/tests-459%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -92,7 +92,7 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 | **额度与用量** | 官方 `agy -p /usage` 的 5 小时 + 周额度池、重置倒计时、逐请求账本与 token 用量；刷新在后台并行执行（默认 8 并发），接口立即返回，界面逐账号更新进度 |
 | **账本与监控** | 逐请求日志、token 用量、成本估算、用量统计、单行状态 |
 | **多端与 GCP** | `--target desktop/ide/all` 同步桌面端状态与 IDE 兼容凭据；GCP pay-as-you-go 项目模式自动同步 `settings.json` |
-| **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断、`pick` 终端选号、`use --json` 脚本输出 |
+| **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断（含环境变量覆盖检测）、`pick` 终端选号、`use --json` 脚本输出 |
 | **集成** | MCP 工具、并行实例、桌面客户端窗口（均不涉及自动切号） |
 | **扩展管理** | MCP 服务器（stdio / Streamable HTTP）与全局提示词预设：导入 / 模板 / 开关 / 编辑 / 删除；同步到 agy 的 `mcp_config.json` 与 `AGENTS.md`，写前备份、可逆恢复（不覆盖未纳管条目） |
 | **风险与安全** | 不反代 / 不共享 / 无遥测、回环监听 + 会话令牌、AES-256-GCM 加密快照/备份、备份 / 回滚、中英双语 |
@@ -133,6 +133,8 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
   同一邮箱的 consumer 与不同 GCP 项目账号可并存。
 - **预检、诊断与终端体验**：`agykeep preflight [账号]` 只读预检运行会话 / 钥匙串 / 同步目标 / 凭据可写性；
   `agykeep netcheck` 只做 DNS、TCP 与 TLS 握手和本机日志扫描，**不发 HTTP 请求、不带凭据**；
+  同时只读检查会压过 agy 配置的 `AGY_LLM_GATEWAY_*` / 旧版 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`
+  （当前进程 + shell 启动文件，值脱敏，只给出 `unset` / 手改建议，不改任何 rc 文件）；`doctor` 也会提示；
   `agykeep pick` 是纯标准库终端 TUI 选号；`agykeep use <账号> --json` 输出脱敏 JSON 供脚本使用（不启动 agy）。
   Web UI 的「设置 → 通用 → 安全与诊断」内置预检、网络诊断、加密快照与备份管理；账号卡片 / 列表 / 详情可在切换按钮旁直接选择 `cli|desktop|ide|all`，
   切号前确认框展示本次加密快照、同步目标、`settings.json` 动作与预检，切号后展示快照 / 同步 / 警告明细。卡片 / 列表显示 GCP 徽标，
@@ -222,7 +224,7 @@ agykeep use 2             # 切到第 2 个号，并在当前终端续接最近�
 | `agykeep use 2 --target desktop --target ide` | 同步桌面端状态 / IDE 兼容文件（`--target all` 全做；`cli` 始终写入） |
 | `agykeep use 2 --switch-only --json` | 只切号并输出脱敏 JSON（不启动 agy，不含 token/凭据） |
 | `agykeep preflight [账号]` | 只读预检：禁用/scope/凭据可写/运行会话/钥匙串/同步目标（`--json`） |
-| `agykeep netcheck` | DNS/TCP/TLS 握手 + 本机日志诊断（`--no-connect` 只做本地检查；不发 HTTP 请求） |
+| `agykeep netcheck` | DNS/TCP/TLS 握手 + 本机日志诊断 + 环境变量覆盖检测（`--no-connect` 只做本地检查；不发 HTTP 请求） |
 | `agykeep pick` | 终端 TUI 选号并切换（↑/↓ 或 j/k、Enter、q；纯标准库） |
 | `agykeep snapshots [list\|restore <文件> --force\|prune --keep N]` | 切号前加密快照列表 / 恢复 / 清理（`--json`） |
 | `agykeep conversations` | 列出本地对话（`conversation_summaries.db`） |
@@ -448,7 +450,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（453 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（459 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。
