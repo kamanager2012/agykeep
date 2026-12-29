@@ -5,6 +5,14 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.5（左侧分组导航与移动端抽屉，界面整理）
+
+- **左侧导航**：参考 cc-switch v4 的分组侧栏（同时保留 Antigravity-Manager 的视觉语言），桌面端改为 252px 左侧栏：品牌 + agykeep 版本徽标、总览（仪表盘 / 账号）、分析（请求日志 / 用量统计）、配置（扩展 / 设置）三组带图标菜单；当前页高亮并带左侧指示条；「速切小窗」「重启 agy 会话」「收起菜单」固定在侧栏底部。顶栏压缩为 54px 面包屑（`agykeep / 当前页`）+ 明暗主题图标按钮（太阳 / 月亮随主题切换），内容区更宽、留白更稳定。
+- **折叠与记忆**：桌面端可将侧栏折叠为 68px 图标栏（`data-nav-collapsed` + `localStorage.agy_nav_collapsed`），折叠后悬停显示提示，展开 / 收起图标与文案同步；移动端不受折叠状态影响。
+- **移动端抽屉**：≤900px 自动切换为 52px 顶栏（汉堡按钮 + 面包屑 + 主题按钮）与左侧滑出抽屉；支持遮罩点击、关闭按钮、Esc、点击导航项自动收起，窗口放大回桌面时自动复位，`aria-expanded` 同步。修复旧顶栏在 390px 下导航被截断（scrollWidth 434）的问题；`.wrap` 增加 `min-width:0`，同时消除请求日志页桌面端 16px 与窄屏内容把容器撑宽的问题。
+- **中英文案与图标**：新增 `NAV_PAGES` / `syncShellTexts()` 统一维护侧栏分组、折叠与主题按钮的 title / aria、重启会话计数（`重启 agy 会话 (N)`）等外壳文案，避免被 `EN_TEXT` 子串替换误伤；补齐 dashboard / list / chart / layers / sliders / menu / x / panel / refresh / sun / moon / chevrons 图标；品牌与迷你速切窗口在隐藏侧栏后保持原样。
+- **测试与文档**：前端契约测试新增侧栏 / 抽屉 / 折叠 / 中英文案断言；全量 `500` 项测试通过；重生成 `docs/screenshots/{zh,en}` 截图。
+
 ### 1.7.4（自定义定价与 models.dev 公开价目导入，改价后历史自动补算）
 
 - **自定义定价覆盖**：用量统计页右上新增「定价」按钮与弹窗，可维护模型 ID / 前缀的每百万 Token 单价（输入 / 输出 / 缓存读 / 缓存写，USD）；保存在本机 `<配置目录>/pricing.json`（`0600`，原子写入）。输入 / 输出必填，缓存读 / 写留空按 0 计，价格范围 0–10000，最多 500 条，重复模型（含仅 `.` `_` `-` 写法不同）会拒绝保存。弹窗同时展示只读的内置价目表与当前生效版本。

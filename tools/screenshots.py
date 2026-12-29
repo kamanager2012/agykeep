@@ -86,11 +86,9 @@ def shoot(lang: str, port: int, root: Path, out: Path) -> list:
                 url = f"http://127.0.0.1:{port}/?theme=light#/{route}"
                 page.goto(url, wait_until="networkidle")
                 time.sleep(2.0)
-                # 整页截图时 Chromium 会把 sticky/backdrop-filter 的页头重复画到中间，
-                # 截图前把页头改成静态定位，视觉上等价、避免拼接伪影。
-                page.add_style_tag(content="header{position:static !important}")
+                # 固定左侧栏 + 粘性顶栏按真实视口截图，避免整页拼接时固定栏只覆盖首屏。
                 target = out / lang / f"{route}.png"
-                page.screenshot(path=str(target), full_page=True)
+                page.screenshot(path=str(target))
                 print(f"  {lang}/{route}.png -> {target}")
             page_mini = browser.new_page(viewport={"width": 380, "height": 540}, device_scale_factor=1)
             page_mini.on("pageerror", lambda e: errors.append(str(e)))

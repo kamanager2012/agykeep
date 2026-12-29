@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 499](https://img.shields.io/badge/tests-499%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 500](https://img.shields.io/badge/tests-500%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -112,12 +112,13 @@ written back to the service.
 | **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics (plus environment override check), `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
 | **Extensions** | Manage agy MCP servers (stdio / Streamable HTTP) and global prompt presets: import / templates / enable-disable / edit / delete; syncs to agy's `mcp_config.json` and `AGENTS.md` with pre-write backups and reversible restore (unmanaged entries untouched) |
+| **Navigation & layout** | Desktop left sidebar grouped into Overview / Analytics / Configure with icons, collapsible to a 68px icon rail with remembered state; ≤900px switches to a top hamburger button + slide-out drawer (backdrop / Esc / auto-close on navigation); header shows the current page and light/dark toggle, while Mini switcher / Restart sessions live in the sidebar footer; CN/EN and light/dark themes |
 | **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, AES-256-GCM encrypted snapshots/backups, backup / rollback, CN/EN UI |
 
 - **One-command switching** — CLI (`agykeep use`), local Web UI, and desktop client window
   (card / list views).
 - **Desktop client** — `agykeep app` opens a standalone window via browser `--app` mode
-  (no address bar, taskbar icon, Alt-Tab); `agykeep app --mini` (or the header "Mini" button)
+  (no address bar, taskbar icon, Alt-Tab); `agykeep app --mini` (or the sidebar "Mini switcher" button)
   opens a compact `380×540` quick-switcher. `agykeep app --install` installs `~/Applications/agykeep.app`
   on macOS, a `.desktop` launcher (with Mini action) on Linux, and Windows desktop / Start-Menu shortcuts on WSL.
 - **Account library** — import the current `agy` login, add accounts via the official
@@ -372,7 +373,7 @@ agykeep serve --open        # or just open a browser tab
 - **macOS**: `app --install` builds `~/Applications/agykeep.app` for Spotlight / Dock; natively supports Terminal.app / iTerm2, `security -i` Keychain, and Notification Center.
 - **Windows (WSL)**: `app --install` creates desktop and Start-Menu shortcuts; double-click to open, with no console window, starting the WSL service on demand.
 - **Linux desktops**: installs a `.desktop` launcher into the application menu (including a Mini quick-switcher action).
-- The window is only a shell around the Web UI: the backend is still the `127.0.0.1:3799` local service, and the security model is unchanged. Use the header "Mini" button anytime to open `#/mini`.
+- The window is only a shell around the Web UI: the backend is still the `127.0.0.1:3799` local service, and the security model is unchanged. Use the sidebar "Mini switcher" button anytime to open `#/mini`.
 
 | Page | Contents |
 | --- | --- |
@@ -383,7 +384,7 @@ agykeep serve --open        # or just open a browser tab
 | Extensions | MCP servers: add via form / template, toggle, edit, delete, import unmanaged entries from `mcp_config.json`, out-of-sync notice and resync; Prompts: CRUD presets, one active at a time, reversible enable/disable (original saved as “Raw prompt”, restored on disable), import current `AGENTS.md`, notice for other global rule files |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
-The header toggles light/dark theme, Chinese/English, and the Mini quick-switcher; when agy is running you can restart its sessions from the header. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
+On desktop the app uses a grouped left sidebar (collapsible to an icon rail); narrow screens switch to a top menu button plus slide-out drawer. The top-right theme button toggles light/dark, the sidebar footer hosts the Mini quick-switcher and (when agy is running) Restart agy sessions, and Chinese/English is changed in Settings → General. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
 
 Service operations (cross-platform `agykeep service`):
 
@@ -539,7 +540,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 499 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 500 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

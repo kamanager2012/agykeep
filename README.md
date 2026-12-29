@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 499](https://img.shields.io/badge/tests-499%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 500](https://img.shields.io/badge/tests-500%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -95,11 +95,12 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 | **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断（含环境变量覆盖检测）、`pick` 终端选号、`use --json` 脚本输出 |
 | **集成** | MCP 工具、并行实例、桌面客户端窗口（均不涉及自动切号） |
 | **扩展管理** | MCP 服务器（stdio / Streamable HTTP）与全局提示词预设：导入 / 模板 / 开关 / 编辑 / 删除；同步到 agy 的 `mcp_config.json` 与 `AGENTS.md`，写前备份、可逆恢复（不覆盖未纳管条目） |
+| **界面与导航** | 桌面端左侧分组侧栏（总览 / 分析 / 配置，带图标，可折叠为 68px 图标栏并记住状态）；≤900px 自动切换为顶部汉堡按钮 + 侧滑抽屉（遮罩 / Esc / 点击导航自动收起）；顶栏显示当前页面与明暗主题切换，速切小窗 / 重启会话固定在侧栏底部；支持中英文与浅 / 深主题 |
 | **风险与安全** | 不反代 / 不共享 / 无遥测、回环监听 + 会话令牌、AES-256-GCM 加密快照/备份、备份 / 回滚、中英双语 |
 
 - **一键切换**：CLI（`agykeep use`）、本地 Web UI 与桌面客户端窗口（卡片 / 列表双视图）。
 - **桌面客户端**：`agykeep app` 用浏览器 `--app` 模式开独立窗口（无地址栏、任务栏图标、Alt-Tab），
-  `agykeep app --mini`（或页面右上角「速切小窗」）打开 `380×540` 轻量速切面板；
+  `agykeep app --mini`（或侧栏底部「速切小窗」）打开 `380×540` 轻量速切面板；
   `agykeep app --install` 按平台安装 macOS `~/Applications/agykeep.app`、Linux `.desktop`（含 Mini 快捷动作）或 WSL Windows 桌面/开始菜单快捷方式。
 - **账号库**：收录当前 agy 登录、用官方 `agy acp --login` 授权添加、从 [cc-switch] / Antigravity-Manager 批量导入、
   粘贴 JSON、完整导出/恢复；支持分组、标签、手动排序、Toolbar `⋯` / 表头点击排序与超过 12 个自动分页。
@@ -312,7 +313,7 @@ agykeep serve --open        # 或者只开浏览器标签页
 - **macOS**：`app --install` 会在 `~/Applications/agykeep.app` 生成可执行应用包，Spotlight / Dock 可直接启动；原生支持 Terminal.app / iTerm2、`security -i` 钥匙串与 Notification Center。
 - **Windows（WSL）**：`app --install` 会在 Windows 桌面与开始菜单创建快捷方式，双击即开；控制台窗口隐藏，WSL 服务没起来时自动拉起。
 - **Linux 桌面**：安装 `.desktop` 启动器到应用菜单（含「速切小窗 (Mini)」右键动作）。
-- 窗口只是 Web UI 的壳：后端仍是 `127.0.0.1:3799` 的本地服务，安全模型不变；页面右上角也可点击「速切小窗」随时切换。
+- 窗口只是 Web UI 的壳：后端仍是 `127.0.0.1:3799` 的本地服务，安全模型不变；侧栏底部也可点击「速切小窗」随时切换。
 
 | 页面 | 内容 |
 | --- | --- |
@@ -323,7 +324,7 @@ agykeep serve --open        # 或者只开浏览器标签页
 | 扩展 | MCP 服务器：表单 / 模板添加、开关、编辑、删除、从 `mcp_config.json` 导入未纳管条目、不一致提醒与重新同步；提示词：预设增删改、同时只启用一条、可逆启停（先存「原始提示词」再覆盖，停用恢复原文件）、导入当前 `AGENTS.md`、其他全局规则文件提示 |
 | 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
-页面右上角可切换明暗主题、中英文与「速切小窗」；检测到 agy 在跑时可一键「重启 agy 会话」。浅色主题下表单输入框、关闭态开关、toast 提示与对话框统一为白底，不再出现黑色底块。
+桌面端使用左侧分组导航（可折叠为图标栏），窄屏自动切换为顶部菜单按钮 + 侧滑抽屉；右上角主题按钮切换明暗主题，侧栏底部提供「速切小窗」，检测到 agy 在跑时可一键「重启 agy 会话」，中英文在「设置 → 通用」切换。浅色主题下表单输入框、关闭态开关、toast 提示与对话框统一为白底，不再出现黑色底块。
 
 服务运维（跨平台 `agykeep service`）：
 
@@ -463,7 +464,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（499 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（500 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

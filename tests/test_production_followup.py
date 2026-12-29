@@ -332,6 +332,25 @@ class FrontendContractTest(unittest.TestCase):
         self.assert_contains("/api/pricing")
         self.assert_contains("mod_pricing.pricing_action(payload)")
 
+    def test_sidebar_navigation_and_mobile_drawer_contracts(self):
+        # v1.7.5：桌面左侧分组导航 + 折叠栏，移动端抽屉，外壳中英文案统一维护
+        self.assert_contains('class="side" id="sideNav"')
+        self.assert_contains('class="tabs side-nav" id="tabs"')
+        self.assert_contains('id="navToggle"')
+        self.assert_contains('id="navBackdrop"')
+        self.assert_contains('id="navCollapse"')
+        self.assert_contains('data-nav-collapsed="1"')
+        self.assert_contains("const NAV_PAGES = {")
+        self.assert_contains("function initShell()")
+        self.assert_contains("function openNavDrawer()")
+        self.assert_contains("function closeNavDrawer()")
+        self.assert_contains("function toggleNavCollapsed()")
+        self.assert_contains("function syncShellTexts()")
+        self.assert_contains("agykeep · Account Keeper")
+        self.assert_contains("@media(max-width:900px)")
+        self.assert_contains("body.nav-open .side{transform:translateX(0)}")
+        self.assert_contains("body.mini-mode .side,body.mini-mode .nav-backdrop{display:none!important}")
+
     def test_usage_hour_distribution_uses_bar_chart(self):
         # 24 小时分布用柱高表示用量，不再用颜色深浅。
         self.assert_contains('class="hourbars"')

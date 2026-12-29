@@ -10,6 +10,7 @@ try {
   var _days = new URLSearchParams(location.search).get('days');
   if (_days) window.__usageDays = (_days === 'all' ? 0 : +_days);
   window.__settingsTab = new URLSearchParams(location.search).get('settab');
+  if (localStorage.getItem('agy_nav_collapsed') === '1') document.documentElement.dataset.navCollapsed = '1';
   if (qs === 'light' || qs === 'dark') { localStorage.setItem('agy_theme', qs); }
   var saved = localStorage.getItem('agy_theme');
   if (!saved) saved = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -20,21 +21,42 @@ try {
 /*__STYLE__*/
 </style></head>
 <body>
-<header><div class="head-in">
-  <div class="brand"><span class="dot"></span><span>agykeep · 账号管家</span>
-    <span class="badge" id="ver">agy <span id="agyver">__AGY_VERSION__</span> · v__APP_BUILD__</span></div>
-  <nav class="tabs" id="tabs">
-    <a href="#/dashboard" data-page="dashboard">仪表盘</a>
-    <a href="#/accounts" data-page="accounts">账号</a>
-    <a href="#/requests" data-page="requests">请求日志</a>
-    <a href="#/usage" data-page="usage">用量统计</a>
-    <a href="#/extensions" data-page="extensions">扩展</a>
-    <a href="#/settings" data-page="settings">设置</a>
+<div class="app-shell">
+<aside class="side" id="sideNav">
+  <div class="side-brand">
+    <span class="side-logo" aria-hidden="true">A</span>
+    <div class="side-brand-t">
+      <span>agykeep · 账号管家</span>
+      <span class="badge" id="ver">agy <span id="agyver">__AGY_VERSION__</span> · v__APP_BUILD__</span>
+    </div>
+    <button class="side-close" id="navClose" type="button" onclick="closeNavDrawer()" title="关闭菜单" aria-label="关闭菜单" data-no-i18n><span class="ni" data-icon="x"></span></button>
+  </div>
+  <nav class="tabs side-nav" id="tabs">
+    <div class="side-group" data-zh="总览" data-en="Overview" data-no-i18n>总览</div>
+    <a href="#/dashboard" data-page="dashboard" title="仪表盘"><span class="ni" data-icon="dashboard"></span><span class="nl" data-no-i18n>仪表盘</span></a>
+    <a href="#/accounts" data-page="accounts" title="账号"><span class="ni" data-icon="users"></span><span class="nl" data-no-i18n>账号</span></a>
+    <div class="side-group" data-zh="分析" data-en="Analytics" data-no-i18n>分析</div>
+    <a href="#/requests" data-page="requests" title="请求日志"><span class="ni" data-icon="list"></span><span class="nl" data-no-i18n>请求日志</span></a>
+    <a href="#/usage" data-page="usage" title="用量统计"><span class="ni" data-icon="chart"></span><span class="nl" data-no-i18n>用量统计</span></a>
+    <div class="side-group" data-zh="配置" data-en="Configure" data-no-i18n>配置</div>
+    <a href="#/extensions" data-page="extensions" title="扩展"><span class="ni" data-icon="layers"></span><span class="nl" data-no-i18n>扩展</span></a>
+    <a href="#/settings" data-page="settings" title="设置"><span class="ni" data-icon="sliders"></span><span class="nl" data-no-i18n>设置</span></a>
   </nav>
+  <div class="side-foot">
+    <div class="side-sep"></div>
+    <button class="side-btn" id="miniBtn" type="button" onclick="openMiniWindow()" title="打开轻量速切小窗" aria-label="打开轻量速切小窗" data-no-i18n><span class="ni" data-icon="panel"></span><span class="nl" id="miniLabel">速切小窗</span></button>
+    <button class="side-btn hidden" id="restartBtn" type="button" onclick="openRestartPicker(this)" title="重启 agy 会话" aria-label="重启 agy 会话" data-no-i18n><span class="ni" data-icon="refresh"></span><span class="nl" id="restartLabel">重启 agy 会话</span></button>
+    <div class="side-sep"></div>
+    <button class="side-btn side-collapse" id="navCollapse" type="button" onclick="toggleNavCollapsed()" title="收起菜单" aria-label="收起菜单" data-no-i18n><span class="ni" data-icon="chevrons-left"></span><span class="nl" id="navCollapseLabel">收起菜单</span></button>
+  </div>
+</aside>
+<div class="nav-backdrop" id="navBackdrop" onclick="closeNavDrawer()"></div>
+<div class="app-main">
+<header><div class="head-in">
+  <button class="head-toggle" id="navToggle" type="button" onclick="openNavDrawer()" title="打开菜单" aria-label="打开菜单" aria-controls="sideNav" aria-expanded="false" data-no-i18n><span class="ni" data-icon="menu"></span></button>
+  <div class="head-crumb"><span class="head-brand" data-no-i18n>agykeep</span><span class="head-sep" data-no-i18n>/</span><span id="headTitle" data-no-i18n>仪表盘</span></div>
   <div class="head-actions">
-    <button class="ghost" id="miniBtn" onclick="openMiniWindow()" title="打开轻量速切小窗">速切小窗</button>
-    <button class="ghost" id="themeBtn" onclick="toggleTheme()" title="切换明暗主题">浅色</button>
-    <button class="ghost hidden" id="restartBtn" onclick="openRestartPicker(this)">重启 agy 会话</button>
+    <button class="head-icon" id="themeBtn" type="button" onclick="toggleTheme()" title="切换明暗主题" aria-label="切换明暗主题" data-no-i18n><span class="ni" data-icon="sun"></span></button>
   </div>
 </div></header>
 <div class="wrap"><main>
@@ -46,6 +68,8 @@ try {
   <section class="page" id="page-settings"></section>
   <section class="page" id="page-mini"></section>
 </main></div>
+</div>
+</div>
 <div class="toast" id="toast"></div>
 <div class="conn-banner hide" id="connBanner">
   <span class="mono" id="connBannerText"></span>

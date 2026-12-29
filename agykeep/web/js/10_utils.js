@@ -281,6 +281,8 @@ function applyLanguage(lang) {
   document.documentElement.lang = UI_LANG === 'en' ? 'en' : 'zh-CN';
   document.title = UI_LANG === 'en' ? 'agykeep · Antigravity Account Keeper' : 'agykeep · Antigravity 账号管家';
   trElement(document.body);
+  // 外壳（侧栏 / 顶栏）的文案由 syncShellTexts 统一维护，避免被 EN_TEXT 子串替换误伤。
+  if (typeof syncShellTexts === 'function') syncShellTexts();
 }
 function syncLanguageFromState() {
   const lang = STATE.data && STATE.data.settings && STATE.data.settings.language;
@@ -495,7 +497,20 @@ const ICONS = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   check: '<path d="M4.5 12.5l5 5L20 6.5"/>',
   arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
-  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>'
+  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  chart: '<path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="1"/><rect x="12" y="8" width="3" height="10" rx="1"/><rect x="17" y="4" width="3" height="14" rx="1"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/>',
+  sliders: '<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="18" r="2"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  'chevrons-left': '<polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/>',
+  'chevrons-right': '<polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/>'
 };
 function go(page) { location.hash = '#/' + page; }
 function icon(name) {
@@ -715,7 +730,12 @@ function toggleTheme() {
 function syncThemeBtn() {
   const b = document.getElementById('themeBtn');
   if (!b) return;
-  b.textContent = document.documentElement.dataset.theme === 'light' ? '深色' : '浅色';
+  const light = document.documentElement.dataset.theme === 'light';
+  const ico = b.querySelector('.ni');
+  if (ico) ico.innerHTML = icon(light ? 'moon' : 'sun');
+  const t = L('切换明暗主题', 'Toggle light/dark theme');
+  b.title = t;
+  b.setAttribute('aria-label', t);
 }
 document.addEventListener('DOMContentLoaded', syncThemeBtn);
 function copySwitchCmd(email) {
