@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.5（额度刷新可靠性与收尾优化：清过期 reauth、瞬时失败重试、保留上次额度、CLI 早停）
+
+- **成功刷新清除过期 `requires_reauth`**：能跑通官方 `agy -p /usage` 即证明凭据当前可用；此前 `fetch_quota` 只在失败时置 `requires_reauth`、成功时从不清除，导致重新可用的账号仍显示「需重新登录」并被推荐/筛选排除（审计时 4 个标记中有 3 个实际已成功取到额度）。现在成功后清 `requires_reauth` / `reauth_reason` 并经 `store_txn()` 持久化（`refresh` 命令原有清除行为保持一致）。
+- **瞬时失败自动重试一次**：官方 CLI 偶发 `fetchUserInfo: EOF` / `loadCodeAssist: EOF` 等上游瞬时错误；网络类错误（EOF、超时、连接重置等）自动重试一次（间隔 0.5s），`ReauthNeeded` 与资格/权限类失败不重试。错误分类先识别网络瞬时错误，避免带 token/auth 字样的 EOF 被误标为需重新登录。
+- **失败不再覆盖上次成功额度**：非重新登录类失败若已有成功额度缓存，保留旧额度并附加 `error` / `error_at` / `stale: true`，`_ts` 保持上次成功时间；界面继续显示旧额度条，详情注明「当前显示上次成功数据」，下次成功刷新自动清除标记。重新登录类失败仍覆盖为 error。
+- **刷新结果准确提示**：`_finish_quota_refresh` 统计失败账号数（`/api/state` 新增 `quota_refresh_last: {finished_at, count, failed}`）；批次收尾期间 `quota_pending` 保持 `true`，消除 pending 清空到 last 写入之间的短暂窗口；前端收尾时若 `failed > 0` 用错误样式提示「N 个账号中 M 个失败，详情见账号状态」，不再一律报成功。
+- **官方 CLI 输出完成后提前结束**：实测成功调用中 `/usage` 四行在 4.89s 已全部到齐、进程到 6.10s 才退出（输出后空转约 0.8–1.2s 等后台收尾）；另一次输出后尾部延迟达 2.2s。真实输出有 1 行 / 2 行 / 4 行三种形态，且各行都是同一时刻批量输出。现在确认所有非空输出行均为完整可解析的额度行、静默 ≥0.3s 且隔离 HOME 的凭据未被改写（本次未续期）时，提前结束进程组；若 CLI 改写 token 或输出含非额度行则照常等待退出。预计单账号/全量可再省 0.5–2.0s，实际以部署后实测为准。
+- **测试**：新增 `tests/test_quota_resilience.py`（成功清 reauth、瞬时重试策略、旧额度保留/恢复、reauth 不保留、CLI 早停（含单行输出与异常行保护）、token 改写保护、EOF/auth 分类）与刷新失败计数/收尾窗口回归；全量 `431` 项测试通过。
+
 ### 1.6.4（额度刷新体验：后台并行刷新、接口立即返回、逐账号进度）
 
 - **刷新不再阻塞界面**：`POST /api/quota/refresh` 改为启动后台任务后立即返回（毫秒级），响应含 `count` / `started` / `already_running` / `pending`；正在刷新的账号不会重复启动（`?id=` 也会返回 `already_running`）。旧版接口同步等待全部完成，8 个账号要阻塞约 10 秒且页面没有任何进度反馈。

@@ -136,7 +136,8 @@ class QuotaRefreshSingleTest(unittest.TestCase):
         deadline = time.time() + timeout
         while time.time() < deadline:
             st = agy.quota_refresh_status()
-            if not st["pending"] and st["finished_at"] != before:
+            if (not st["pending"] and not st.get("finishing")
+                    and st["finished_at"] != before):
                 return st
             time.sleep(0.02)
         raise AssertionError("quota refresh did not finish: %r" % (agy.quota_refresh_status(),))
@@ -247,6 +248,62 @@ class QuotaRefreshSingleTest(unittest.TestCase):
                 os.environ.pop("AGYKEEP_QUOTA_WORKERS", None)
             else:
                 os.environ["AGYKEEP_QUOTA_WORKERS"] = old
+
+    def test_partial_failure_is_reported_in_refresh_last(self):
+        def fake(store_, acct_, force=False):
+            self.calls["one"].append((acct_["id"], force))
+            if acct_["id"] == "a2":
+                return {"error": "上游 EOF", "groups": [], "plan": None, "tier": None}
+            return {"groups": [], "models": [], "tier_kind": "pro", "has_5h": True}
+
+        agy.quota_for = fake
+        status, data = self.refresh("/api/quota/refresh")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["started"], 2)
+        self.wait_idle(self._finish_before)
+        st = agy.quota_refresh_status()
+        self.assertEqual(st["last_count"], 2)
+        self.assertEqual(st["last_failed"], 1)
+        status, state = self.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertFalse(state["quota_pending"])
+        last = state["quota_refresh_last"]
+        self.assertEqual(last["count"], 2)
+        self.assertEqual(last["failed"], 1)
+        self.assertGreater(last["finished_at"], 0)
+
+    def test_pending_stays_true_until_finish_updates_last(self):
+        entered = threading.Event()
+        release = threading.Event()
+        orig_finish = agy._finish_quota_refresh
+
+        def slow_finish(store_, results):
+            entered.set()
+            release.wait(3.0)
+            orig_finish(store_, results)
+
+        agy._finish_quota_refresh = slow_finish
+        try:
+            status, data = self.refresh("/api/quota/refresh?id=a1")
+            self.assertEqual(status, 200)
+            self.assertTrue(entered.wait(2.0), "finish hook was not entered")
+            self.assertTrue(agy.quota_refresh_status()["finishing"])
+            self.assertEqual(agy.quota_refresh_status()["pending"], [])
+            status, state = self.get("/api/state")
+            self.assertEqual(status, 200)
+            # pending 已清空但收尾还没写完 last：此时仍应视为刷新中，避免前端提前收尾。
+            self.assertTrue(state["quota_pending"])
+            self.assertEqual(state["quota_refreshing"], [])
+            release.set()
+            self.wait_idle(self._finish_before)
+        finally:
+            release.set()
+            agy._finish_quota_refresh = orig_finish
+        status, state = self.get("/api/state")
+        self.assertEqual(status, 200)
+        self.assertFalse(state["quota_pending"])
+        self.assertEqual(state["quota_refresh_last"]["count"], 1)
+        self.assertEqual(state["quota_refresh_last"]["failed"], 0)
 
 
 if __name__ == "__main__":

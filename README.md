@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 412](https://img.shields.io/badge/tests-412%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 431](https://img.shields.io/badge/tests-431%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -105,6 +105,8 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **额度监控**：运行官方 `agy -p /usage`，只读展示 5 小时 / 每周额度池（Gemini 与 Claude/GPT）与重置倒计时。
   额度刷新在后台并行执行（默认 8 并发，可用 `AGYKEEP_QUOTA_WORKERS=1..16` 调整）：点击刷新后接口立即返回，
   页面每 650ms 轮询进度，账号完成一个更新一个，按钮显示「刷新中…」；单账号耗时仍取决于官方 CLI 启动。
+  成功刷新会清除过期的「需重新登录」标记；瞬时上游失败自动重试一次并保留上次成功额度（标注失败/过期），
+  批次结束时按实际失败数提示。
 - **续期与重新登录**：token 由官方 agy 自己刷新；需要重新登录时提示你走官方 `agy acp --login`，本工具不代刷。
 - **用量账本**：从 agy 会话库 `gen_metadata` 逆向解析真实 token 用量（输入 / 输出 / 缓存 / 思考），
   成本按公开 API 单价估算。
@@ -438,7 +440,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（412 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（431 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

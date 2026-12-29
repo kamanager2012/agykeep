@@ -570,15 +570,17 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
                   live_cred=_LIVE_CRED_UNSET) -> dict:
     refresh = mod_quota.quota_refresh_status()
     refreshing_ids = set(refresh.get("pending") or [])
+    finishing = bool(refresh.get("finishing"))
+    active_refresh = bool(refreshing_ids) or finishing
     if not store["accounts"]:
-        quotas, quota_pending = {}, bool(refreshing_ids)
+        quotas, quota_pending = {}, active_refresh
     elif force_quota:
-        quotas, quota_pending = mod_quota.quota_all(store, force=True), bool(refreshing_ids)
+        quotas, quota_pending = mod_quota.quota_all(store, force=True), active_refresh
     else:
         quotas = mod_quota.cached_quotas(store)
         # 不自动后台刷新额度；只有用户点「刷新额度」后启动的后台任务会让这里为 True，
         # 前端据此轮询 /api/state，账号完成一个就更新一个。
-        quota_pending = bool(refreshing_ids)
+        quota_pending = active_refresh
     mod_quota_stats.record_quota_history(store, quotas)
     try:
         mod_switch.reconcile_live(store)
@@ -717,6 +719,11 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
         "settings": mod_notify.load_settings(store),
         "quota_pending": quota_pending,
         "quota_refreshing": sorted(refreshing_ids),
+        "quota_refresh_last": {
+            "finished_at": refresh.get("finished_at") or 0.0,
+            "count": int(refresh.get("last_count") or 0),
+            "failed": int(refresh.get("last_failed") or 0),
+        },
         "recommend": mod_quota_stats.recommend_account(store, quotas),
         "conversations": list_conversations(8),
         "daemon": agy_daemon_status_cached() if allow_background else agy_daemon_status(),

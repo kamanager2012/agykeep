@@ -97,14 +97,27 @@ class QuotaViewTest(unittest.TestCase):
 
     def test_state_payload_reports_active_refresh(self):
         agy.quota_refresh_status = lambda: {
-            "pending": ["a1"], "pending_count": 1, "finished_at": 0.0,
-            "last_count": 0, "last_low": []}
+            "pending": ["a1"], "pending_count": 1, "finishing": False,
+            "finished_at": 0.0, "last_count": 0, "last_failed": 0, "last_low": []}
         payload = agy.state_payload(self.store)
         self.assertTrue(payload["quota_pending"])
         self.assertEqual(payload["quota_refreshing"], ["a1"])
+        self.assertEqual(payload["quota_refresh_last"],
+                         {"finished_at": 0.0, "count": 0, "failed": 0})
         rows = {a["id"]: a for a in payload["accounts"]}
         self.assertTrue(rows["a1"]["quota_refreshing"])
         self.assertFalse(rows["a2"]["quota_refreshing"])
+        self.assertEqual(self.quota_all_calls, [])
+
+    def test_state_payload_reports_finishing_refresh(self):
+        agy.quota_refresh_status = lambda: {
+            "pending": [], "pending_count": 0, "finishing": True,
+            "finished_at": 123.0, "last_count": 2, "last_failed": 1, "last_low": []}
+        payload = agy.state_payload(self.store)
+        self.assertTrue(payload["quota_pending"])
+        self.assertEqual(payload["quota_refreshing"], [])
+        self.assertEqual(payload["quota_refresh_last"],
+                         {"finished_at": 123.0, "count": 2, "failed": 1})
         self.assertEqual(self.quota_all_calls, [])
 
 

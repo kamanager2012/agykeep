@@ -25,6 +25,14 @@ from . import util as mod_util
 # ---------------------------------------------------------------- 官方 agy 额度 / 续期
 
 _USAGE_TIMEOUT = 40
+_USAGE_OUTPUT_GRACE = 0.30
+_USAGE_RETRY_DELAY = 0.5
+_USAGE_TRANSIENT_MARKERS = (
+    "eof", "timeout", "timed out", "超时", "connection reset",
+    "connection refused", "broken pipe", "temporarily unavailable",
+    "temporary failure", "tls handshake", "context deadline exceeded",
+    "http2: client connection lost", "i/o timeout",
+)
 _QUOTA_REFRESH_WORKERS_DEFAULT = 8
 _QUOTA_REFRESH_WORKERS_MAX = 16
 _USAGE_INTERACTIVE_MARKERS = (
@@ -61,6 +69,27 @@ def _kill_proc_group(proc: subprocess.Popen) -> None:
             pass
 
 
+def _kill_proc_group_now(proc: subprocess.Popen) -> None:
+    """输出已完整且无凭据更新时，直接结束隔离 HOME 里的官方 agy 进程组。"""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            return
+    try:
+        proc.wait(timeout=1.0)
+    except Exception:
+        pass
+
+
+def _usage_error_is_transient(text: str) -> bool:
+    """官方 CLI 的网络/上游瞬时失败（EOF、超时、连接重置等）可安全重试一次。"""
+    low = (text or "").lower()
+    return any(marker in low for marker in _USAGE_TRANSIENT_MARKERS)
+
+
 def _usage_env(home: Path) -> dict:
     """隔离的官方 agy 运行环境：不读写用户真实 HOME/钥匙串。"""
     env = os.environ.copy()
@@ -93,6 +122,37 @@ def _read_usage_token(home: Path) -> dict | None:
     return data
 
 
+def _usage_token_unmodified(home: Path, cred: dict) -> bool:
+    """隔离 HOME 里的凭据是否仍与调用前一致（仅此时才允许提前结束 agy）。"""
+    try:
+        saved = _read_usage_token(home)
+    except Exception:
+        return False
+    old = (cred or {}).get("token") if isinstance(cred, dict) else None
+    new = (saved or {}).get("token") if isinstance(saved, dict) else None
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    return bool(old.get("access_token")) and (
+        old.get("access_token") == new.get("access_token")
+        and old.get("refresh_token") == new.get("refresh_token")
+    )
+
+
+def _usage_output_ready(text: str) -> bool:
+    """是否已拿到完整的 /usage 输出：每个非空行都必须是可解析的额度行。
+
+    官方 CLI 的 /usage 行是一次性批量输出的（实测返回 1/2/4 行的账号行间无延迟，
+    输出后还会空转 0.5–2.2s 收尾）；但只认完整可解析行，出现非额度行或半截行时
+    不早停，交回正常退出流程。
+    """
+    lines = [raw.strip() for raw in (text or "").splitlines() if raw.strip()]
+    if not lines or any("\t" not in line for line in lines):
+        return False
+    parsed = parse_usage_text(text)
+    buckets = sum(len(g.get("buckets") or []) for g in parsed.get("groups") or [])
+    return buckets == len(lines) and buckets >= 1
+
+
 def _has_interactive_marker(text: str) -> bool:
     low = (text or "").lower()
     return any(marker in low for marker in _USAGE_INTERACTIVE_MARKERS)
@@ -117,13 +177,16 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []
         auth_prompt = threading.Event()
+        last_stdout_at = [0.0]
 
-        def _drain(stream, sink: list[str], watch_auth: bool) -> None:
+        def _drain(stream, sink: list[str], watch_auth: bool, is_stdout: bool = False) -> None:
             if stream is None:
                 return
             try:
                 for line in stream:
                     sink.append(line)
+                    if is_stdout:
+                        last_stdout_at[0] = time.monotonic()
                     if watch_auth and _has_interactive_marker(line):
                         auth_prompt.set()
                         _kill_proc_group(proc)
@@ -131,7 +194,7 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
             except Exception:
                 pass
 
-        t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_lines, False),
+        t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_lines, False, True),
                                  name="agykeep-usage-out", daemon=True)
         t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_lines, True),
                                  name="agykeep-usage-err", daemon=True)
@@ -140,10 +203,22 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
 
         deadline = time.monotonic() + _USAGE_TIMEOUT
         timed_out = False
+        early_stopped = False
         while proc.poll() is None and not auth_prompt.is_set():
-            if time.monotonic() >= deadline:
+            now_m = time.monotonic()
+            if now_m >= deadline:
                 timed_out = True
                 _kill_proc_group(proc)
+                break
+            # 官方 CLI 在输出完整 /usage 后还会为后台收尾请求滞留约 0.8–1.2s。
+            # 确认输出已形成可解析额度行、静默超过宽限期，且隔离凭据未被改写
+            # （说明本次没有续期写盘）时，提前结束进程组，避免白等收尾。
+            if (stdout_lines and last_stdout_at[0]
+                    and now_m - last_stdout_at[0] >= _USAGE_OUTPUT_GRACE
+                    and _usage_output_ready("".join(stdout_lines))
+                    and _usage_token_unmodified(home, cred)):
+                early_stopped = True
+                _kill_proc_group_now(proc)
                 break
             time.sleep(0.05)
 
@@ -169,17 +244,23 @@ def _run_usage(cred: dict) -> tuple[dict, str]:
             raise RuntimeError("官方 agy -p /usage 超时（%ss）" % _USAGE_TIMEOUT)
 
         detail = (stderr_text or output)[-1200:]
-        if proc.returncode != 0:
+        if not early_stopped and proc.returncode != 0:
             low = detail.lower()
             if ("not eligible" in low or "permission_denied" in low
                     or "tos_violation" in low):
                 raise RuntimeError("官方 agy 判定该账号不可用：" + detail[-500:])
+            # 先识别网络类瞬时错误，避免带 token/auth 字样的 EOF 被误判成需要重新登录。
+            if _usage_error_is_transient(detail):
+                raise RuntimeError("官方 agy -p /usage 失败（退出码 %s）：%s"
+                                   % (proc.returncode, detail[-500:]))
             if ("login" in low or "auth" in low or "credential" in low
                     or "invalid_grant" in low or "token" in low):
                 raise mod_oauth.ReauthNeeded(
                     "官方 agy 无法使用该凭据（需要重新登录）：" + detail[-500:])
             raise RuntimeError("官方 agy -p /usage 失败（退出码 %s）：%s"
                                % (proc.returncode, detail[-500:]))
+        if early_stopped and not parse_usage_text(output)["groups"]:
+            raise RuntimeError("官方 agy -p /usage 输出不完整")
         updated = _read_usage_token(home) or cred
         return updated, output
     finally:
@@ -712,6 +793,36 @@ def _mark_usage_reauth(acct: dict, reason: str, persist: bool) -> None:
             real["reauth_reason"] = reason
 
 
+def _clear_usage_reauth(acct: dict, persist: bool) -> None:
+    """额度刷新成功代表凭据当前可用：清掉历史 requires_reauth 标记。"""
+    had = bool(acct.get("requires_reauth")) or "reauth_reason" in acct
+    acct["requires_reauth"] = False
+    acct.pop("reauth_reason", None)
+    if not persist or not had:
+        return
+    aid = acct.get("id")
+    if not aid:
+        return
+    with mod_accounts.store_txn() as fresh:
+        real = (fresh.get("accounts") or {}).get(aid)
+        if real:
+            real["requires_reauth"] = False
+            real.pop("reauth_reason", None)
+
+
+def _run_usage_with_retry(cred: dict) -> tuple[dict, str]:
+    """瞬时上游失败自动重试一次；认证/凭据问题不重试。"""
+    try:
+        return _run_usage(cred)
+    except mod_oauth.ReauthNeeded:
+        raise
+    except Exception as exc:
+        if not _usage_error_is_transient(str(exc)):
+            raise
+        time.sleep(_USAGE_RETRY_DELAY)
+        return _run_usage(cred)
+
+
 def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
     """通过官方 `agy -p /usage` 取额度；不再直连 Google 内部接口。"""
     cred = acct.get("credential") or {}
@@ -720,7 +831,7 @@ def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
         return {"error": "凭据为空，需要重新登录", "groups": [], "plan": None,
                 "tier": None, "requires_reauth": True}
     try:
-        updated, output = _run_usage(cred)
+        updated, output = _run_usage_with_retry(cred)
     except mod_oauth.ReauthNeeded as exc:
         _mark_usage_reauth(acct, str(exc), persist)
         return {"error": str(exc), "groups": [], "plan": None, "tier": None,
@@ -728,6 +839,9 @@ def fetch_quota(store: dict, acct: dict, persist: bool = False) -> dict:
     except Exception as exc:
         return {"error": str(exc)[:500], "groups": [], "plan": None, "tier": None}
 
+    # 能跑通官方 /usage 说明认证有效；即使输出没有可识别额度行，也应清掉历史
+    # “需重新登录”，否则成功刷新过的账号仍会被状态/推荐逻辑当成失效账号。
+    _clear_usage_reauth(acct, persist)
     if ((updated.get("token") or {}).get("access_token")
             and updated.get("token") != cred.get("token")):
         _mark_usage_credential(acct, updated, persist)
@@ -801,7 +915,8 @@ def _quota_cache_save(force: bool = False) -> None:
 
 _QUOTA_TASK_LOCK = threading.Lock()
 _QUOTA_TASKS: dict[str, dict] = {}
-_QUOTA_REFRESH_LAST: dict = {"finished_at": 0.0, "count": 0, "low": []}
+_QUOTA_ACTIVE_BATCHES = 0
+_QUOTA_REFRESH_LAST: dict = {"finished_at": 0.0, "count": 0, "failed": 0, "low": []}
 
 
 def _quota_worker_count() -> int:
@@ -819,11 +934,14 @@ def quota_refresh_status() -> dict:
     with _QUOTA_TASK_LOCK:
         pending = sorted(_QUOTA_TASKS.keys())
         last = dict(_QUOTA_REFRESH_LAST)
+        finishing = _QUOTA_ACTIVE_BATCHES > 0
     return {
         "pending": pending,
         "pending_count": len(pending),
+        "finishing": finishing,
         "finished_at": last.get("finished_at") or 0.0,
         "last_count": last.get("count") or 0,
+        "last_failed": last.get("failed") or 0,
         "last_low": list(last.get("low") or []),
     }
 
@@ -858,15 +976,19 @@ def _finish_quota_refresh(store: dict, results: dict[str, dict]) -> None:
     # 并发完成时 _quota_cache_save 的 3 秒节流可能把最后几个结果只留在内存；
     # 批次结束强制写一次，避免重启后额度缓存回退到旧值。
     _quota_cache_save(force=True)
+    failed = sum(1 for q in results.values()
+                 if isinstance(q, dict) and q.get("error"))
     with _QUOTA_TASK_LOCK:
         _QUOTA_REFRESH_LAST.update({
             "finished_at": mod_util.now(),
             "count": len(results),
+            "failed": failed,
             "low": [x[0] for x in low],
         })
 
 
 def _quota_refresh_worker(store: dict, accounts: list[dict]) -> None:
+    global _QUOTA_ACTIVE_BATCHES
     results: dict[str, dict] = {}
     results_lock = threading.Lock()
     jobs: queue.Queue = queue.Queue()
@@ -904,11 +1026,16 @@ def _quota_refresh_worker(store: dict, accounts: list[dict]) -> None:
         with _QUOTA_TASK_LOCK:
             for acct in accounts:
                 _QUOTA_TASKS.pop(acct.get("id") or "", None)
-    _finish_quota_refresh(store, results)
+    try:
+        _finish_quota_refresh(store, results)
+    finally:
+        with _QUOTA_TASK_LOCK:
+            _QUOTA_ACTIVE_BATCHES = max(0, _QUOTA_ACTIVE_BATCHES - 1)
 
 
 def start_quota_refresh(store: dict, account_ids=None) -> dict:
     """启动后台强制刷新并立即返回；进度通过 quota_refresh_status() 查询。"""
+    global _QUOTA_ACTIVE_BATCHES
     accounts = list(store.get("accounts", {}).values())
     if account_ids is not None:
         wanted = set(account_ids)
@@ -929,10 +1056,28 @@ def start_quota_refresh(store: dict, account_ids=None) -> dict:
             to_start.append(acct)
         pending = sorted(_QUOTA_TASKS.keys())
     if to_start:
-        threading.Thread(target=_quota_refresh_worker, args=(store, to_start),
-                         name="agy-quota-refresh", daemon=True).start()
+        with _QUOTA_TASK_LOCK:
+            _QUOTA_ACTIVE_BATCHES += 1
+        try:
+            threading.Thread(target=_quota_refresh_worker, args=(store, to_start),
+                             name="agy-quota-refresh", daemon=True).start()
+        except Exception:
+            with _QUOTA_TASK_LOCK:
+                _QUOTA_ACTIVE_BATCHES = max(0, _QUOTA_ACTIVE_BATCHES - 1)
+                for acct in to_start:
+                    _QUOTA_TASKS.pop(acct.get("id") or "", None)
+            raise
     return {"count": len(accounts), "started": len(to_start),
             "already_running": len(already), "pending": pending}
+
+
+def _quota_stale_fallback(cached: dict, error: str, now: float) -> dict:
+    """刷新失败时保留上次成功额度，并标记为过期/失败（错误单独记录）。"""
+    data = dict(cached or {})
+    data["error"] = error
+    data["error_at"] = now
+    data["stale"] = True
+    return data
 
 
 def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
@@ -946,7 +1091,20 @@ def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
         if fresh and not stale_schema:
             return cached
     data = fetch_quota(store, acct, persist=True)
-    data["_ts"] = mod_util.now()
+    now = mod_util.now()
+    if data.get("error") and not data.get("requires_reauth"):
+        with mod_state._quota_lock:
+            prev = mod_state._quota_cache.get(aid)
+        if isinstance(prev, dict) and (prev.get("groups") or prev.get("models")):
+            # 瞬时/上游失败不应让卡片丢失上次成功额度：保留旧数据与旧时间戳，
+            # 只附加 error/stale 供 UI 提示；成功刷新会覆盖并清掉这些标记。
+            data = _quota_stale_fallback(prev, str(data.get("error") or ""), now)
+            data["_ts"] = prev.get("_ts", now)
+            with mod_state._quota_lock:
+                mod_state._quota_cache[aid] = data
+            _quota_cache_save()
+            return data
+    data["_ts"] = now
     with mod_state._quota_lock:
         mod_state._quota_cache[aid] = data
     _quota_cache_save()

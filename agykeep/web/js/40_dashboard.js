@@ -815,7 +815,8 @@ async function showDetail(id) {
     (a.ineligible_reason ? '<div class="notice" style="border-color:#5b2525;color:var(--red)">' +
         '<b>不可用原因</b>（' + esc(a.ineligible_code || '未知') + '）<br>' +
         esc(shortInelig(a.ineligible_reason, a.ineligible_code)) + verifyBtn(a) + '</div>' : '') +
-    ((a.quota || {}).error ? '<div class="notice" style="border-color:#5b4a1d;color:var(--amber)">额度拉取失败：' + esc((a.quota || {}).error) + '</div>' : '') +
+    ((a.quota || {}).error ? '<div class="notice" style="border-color:#5b4a1d;color:var(--amber)">额度拉取失败：' + esc((a.quota || {}).error) +
+      ((a.quota || {}).stale ? L('（当前显示上次成功数据）', ' (showing last successful data)') : '') + '</div>' : '') +
     '<h2 style="margin-top:16px">时间线</h2>' +
     '<div class="kv">' +
     '<span>创建时间</span><span>' + fmtWhen(a.created_at) + '</span>' +

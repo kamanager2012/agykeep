@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 412](https://img.shields.io/badge/tests-412%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 431](https://img.shields.io/badge/tests-431%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -128,6 +128,8 @@ written back to the service.
   (8 workers by default, adjustable with `AGYKEEP_QUOTA_WORKERS=1..16`): the request returns
   immediately, the UI polls every 650ms and updates each account as it completes, and refresh
   buttons switch to "Refreshing…". Per-account latency is still dominated by official CLI startup.
+  Successful refreshes clear stale re-login flags; transient upstream failures retry once and keep
+  the last good quota marked stale/failed, and the batch end reports the actual failure count.
 - **Refresh / re-login** — the official agy refreshes its own token; when login is required the UI
   tells you to run official `agy acp --login` instead of refreshing on your behalf.
 - **Usage ledger** — real token usage (input / output / cached / thoughts) parsed from the agy
@@ -502,7 +504,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 412 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 431 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

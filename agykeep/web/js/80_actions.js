@@ -7,6 +7,16 @@ let QUOTA_WATCH_TIMER = 0;
 let QUOTA_WATCH_ACTIVE = false;
 let QUOTA_WATCH_TRIES = 0;
 let QUOTA_WATCH_DONE = '';
+function quotaDoneToast(doneMsg) {
+  const last = (STATE.data && STATE.data.quota_refresh_last) || {};
+  const failed = Number(last.failed || 0), count = Number(last.count || 0);
+  if (failed > 0) {
+    toast(L('刷新完成：' + count + ' 个账号中 ' + failed + ' 个失败，详情见账号状态',
+            'Refresh finished: ' + failed + ' of ' + count + ' accounts failed; see account status'), true);
+    return;
+  }
+  if (doneMsg) toast(doneMsg);
+}
 async function pollQuotaRefresh() {
   QUOTA_WATCH_TIMER = 0;
   QUOTA_WATCH_TRIES += 1;
@@ -33,8 +43,8 @@ async function pollQuotaRefresh() {
   QUOTA_WATCH_DONE = '';
   if (timedOut) {
     toast(L('刷新仍在后台进行，请稍后刷新页面查看', 'Refresh is still running in background; reload later to check'), true);
-  } else if (msg) {
-    toast(msg);
+  } else {
+    quotaDoneToast(msg);
   }
 }
 function startQuotaWatch(doneMsg) {
@@ -43,7 +53,7 @@ function startQuotaWatch(doneMsg) {
   if (!quotaRefreshPending()) {
     const msg = QUOTA_WATCH_DONE;
     QUOTA_WATCH_DONE = '';
-    if (msg) toast(msg);
+    quotaDoneToast(msg);
     return;
   }
   QUOTA_WATCH_ACTIVE = true;
