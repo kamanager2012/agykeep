@@ -51,6 +51,7 @@ The documentation is split into usage, design, and audit layers. The main user-f
 | [compare-am.md](design/compare-am.md) | 与 AM 的逐项对比 |
 | [competitors.md](design/competitors.md) | 竞品与反代方案分析（明确不采用） |
 | [v1.6.0-competitor-adoption.md](design/v1.6.0-competitor-adoption.md) | v1.6.0–v1.6.2 竞品借鉴落地：加密快照/备份、多端与 GCP 同步、预检、网络诊断、TUI/JSON，以及切号确认/目标选择/备份恢复闭环 |
+| [cc-switch-review-2026-12.md](design/cc-switch-review-2026-12.md) | cc-switch v4.0.65 功能梳理与可借鉴清单：MCP / Prompts / Skills 扩展管理、会话阅读增强、用量导出与热力图、自定义定价、环境变量冲突检测（含红线不复制项） |
 | [tokdash-port.md](design/tokdash-port.md) | TokDash 额度/用量模型移植说明 |
 | [archive/](archive/) | 旧版 README 等历史材料 |
 
