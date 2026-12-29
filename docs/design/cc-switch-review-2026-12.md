@@ -138,3 +138,4 @@ cc-switch 会检测 `GEMINI*` / `GOOGLE_GEMINI*` 等环境变量，因为 agy �
   - 未做 MCP 的 JSON 双视图 / 粘贴配置（先做表单 + 模板 + 从原生文件导入）；Skills 管理仍留待二期单独评审；§3.2–§3.5 未开始。
 - **v1.7.1（2026-12-29）**：实现 §3.4 只读版环境变量覆盖检测（`agykeep/envcheck.py`）：`netcheck` / `doctor` / 诊断弹窗均展示，值脱敏、只给建议、不改 shell 配置。
 - **v1.7.2（2026-12-29）**：实现 §3.3 第一步「用量导出」（`agykeep/usage_export.py`、`GET /api/usage/export`）——CSV 仅请求日志（UTF-8 BOM、防公式注入），xlsx 含总览 / 请求日志 / 供应商 / 模型 / 每日统计（标准库最小 OOXML，中英双语）；复用 `request_log.agy_request_log_rows()`，支持当前筛选 / 全部历史 / 24 小时模式。未做热力图与自定义定价，留待后续小步提交。
+- **v1.7.3（2026-12-29）**：实现 §3.3 第二步「全年热力图」——`agykeep/usage_heatmap.py`、`GET /api/usage/heatmap` 与 `GET /api/usage/day`，用量页常驻近 365 天（53 周 × 7 天）热力图，点某天展开 Token / 请求 / 成本 / 缓存命中率、24 小时趋势与模型分布，Shift 选区间并经 `start` / `end` 应用到整页与导出（底层 token 账本 / 事件 / 请求日志 / 导出同步支持自定义日期区间）；无请求日志或小时明细时回退为生成次数 / 仅按天汇总并明确提示。自定义定价仍留待后续小步提交。

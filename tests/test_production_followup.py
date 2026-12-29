@@ -310,12 +310,17 @@ class FrontendContractTest(unittest.TestCase):
     def test_long_range_usage_switches_to_monthly_and_heatmap(self):
         self.assert_contains("const monthlyChart = !hoursMode && labels.length > 30")
         self.assert_contains("const key = k.slice(0, 7)")
-        self.assert_contains("if (!hoursMode && labels.length > 30)")
         self.assert_contains("monthlyChart ? '按月 token'")
-        self.assert_contains("labels.length <= 98 ? '13 周活跃点阵'")
         self.assert_contains("const chartClass = monthlyChart ? 'chart-scroll monthly-chart' : 'chart-scroll';")
         self.assertNotIn("const chartWidth =", self.src)
+        # v1.7.3：旧 13 周点阵替换为常驻全年热力图（独立懒加载 + 单日详情）
+        self.assertNotIn("heat13", self.src)
+        self.assert_contains("async function loadUsageHeat()")
+        self.assert_contains("api('/api/usage/heatmap')")
+        self.assert_contains("api('/api/usage/day?date='")
         self.assert_contains("style=\"--weeks:' + weeks")
+        self.assert_contains("class=\"hm-grid\"")
+        self.assert_contains("heatDayClick")
 
     def test_usage_hour_distribution_uses_bar_chart(self):
         # 24 小时分布用柱高表示用量，不再用颜色深浅。

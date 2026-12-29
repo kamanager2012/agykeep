@@ -40,6 +40,7 @@ from . import usage_events as _usage_events
 from . import request_log as _request_log
 from . import usage_hours as _usage_hours
 from . import usage_export as _usage_export
+from . import usage_heatmap as _usage_heatmap
 from . import conversations as _conversations
 from . import server as _server
 from . import serve as _serve
@@ -57,7 +58,7 @@ _MODULES = (
     _state, _core, _util, _accounts, _credentials, _net, _oauth, _quota,
     _switch, _crypto, _vault, _targets, _preflight, _netcheck, _pick,
     _render, _web, _settings, _notify, _import_am, _update, _calls,
-    _quota_stats, _usage_events, _request_log, _usage_hours, _usage_export, _conversations,
+    _quota_stats, _usage_events, _request_log, _usage_hours, _usage_export, _usage_heatmap, _conversations,
     _server, _serve, _profiles, _extensions, _envcheck, _cli, _desktop, _service, _mcp, _watch, _cli_main,
 )
 _OWNERS: dict[str, _types.ModuleType] = {}

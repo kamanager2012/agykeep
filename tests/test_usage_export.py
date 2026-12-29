@@ -391,6 +391,34 @@ class UsageExportUnitTest(ExportMocks, unittest.TestCase):
         self.assertEqual(daily["A2"][0], "12:00")
         self.assertEqual(daily["F2"][0], 14540)
 
+    def test_export_custom_date_range(self):
+        seen = {}
+
+        def fake_rows(days=7, model="", status=0, account="", switch_log=None,
+                      start=None, end=None):
+            seen["rows"] = {"days": days, "start": start, "end": end}
+            return [copy.deepcopy(R1)], {"skipped_files": 0}
+
+        tokens = {
+            "days": 2, "start": "2026-12-28", "end": "2026-12-29",
+            "totals": {}, "models": [], "day_labels": ["2026-12-28", "2026-12-29"],
+            "days_data": {}, "total_tokens": 0, "cache_hit_rate": None,
+        }
+        with mock.patch.object(request_log, "agy_request_log_rows", side_effect=fake_rows), \
+             mock.patch.object(usage_hours, "agy_token_usage", return_value=tokens) as tk:
+            res = usage_export.build_export(fmt="xlsx", lang="zh", now=NOW,
+                                            start="2026-12-28", end="2026-12-29")
+        self.assertEqual(seen["rows"], {"days": 0, "start": "2026-12-28",
+                                        "end": "2026-12-29"})
+        tk.assert_called_once_with(0, start="2026-12-28", end="2026-12-29")
+        self.assertIn("range-2026-12-28_2026-12-29", res["filename"])
+        self.assertEqual((res["start"], res["end"]), ("2026-12-28", "2026-12-29"))
+        zf = zipfile.ZipFile(io.BytesIO(res["data"]))
+        self.addCleanup(zf.close)
+        ov = overview_map(sheet_refs(zf.read("xl/worksheets/sheet1.xml")))
+        self.assertEqual(ov["时间范围"], "2026-12-28 至 2026-12-29")
+        self.assertEqual(ov["请求筛选"], "无")
+
     def test_csv_injection_guard_and_empty_export(self):
         self.assertEqual(usage_export._csv_cell("=1+1"), "'=1+1")
         self.assertEqual(usage_export._csv_cell("+cmd"), "'+cmd")

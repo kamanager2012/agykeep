@@ -9,7 +9,12 @@ const USAGE_RANGES = [
   { key: 'd180', label: '近 180 天', days: 180 },
   { key: 'd360', label: '近 360 天', days: 360 },
 ];
-const USAGE = { key: 'd7', days: 7, hours: 0, allQuota: false, logAll: false };
+const USAGE = {
+  key: 'd7', days: 7, hours: 0, allQuota: false, logAll: false,
+  start: '', end: '', lastRange: null,
+  heat: null, heatLoading: false, heatError: '', heatSeq: 0,
+  heatAnchor: '', dayDate: '', dayDetail: null, dayLoading: false, dayError: '', daySeq: 0,
+};
 let USAGE_TAB = 'overview';
 function setUsageTab(t) {
   USAGE_TAB = (t === 'detail') ? 'detail' : 'overview';
@@ -18,6 +23,11 @@ function setUsageTab(t) {
 (function () {
   const m = /#\/usage\?([^#]*)/.exec(location.hash) || [];
   const q = new URLSearchParams(m[1] || '');
+  const qs0 = q.get('start') || '', qe0 = q.get('end') || '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(qs0) && /^\d{4}-\d{2}-\d{2}$/.test(qe0) && qs0 <= qe0) {
+    USAGE.key = 'range'; USAGE.start = qs0; USAGE.end = qe0; USAGE.days = 1; USAGE.hours = 0;
+    return;
+  }
   const hours = Math.round(Number(q.get('hours') || 0));
   const rawDays = q.get('days');
   if (isFinite(hours) && hours > 0) {
@@ -117,19 +127,34 @@ function setUsageRange(key) {
   USAGE.key = r.key;
   USAGE.days = r.days;
   USAGE.hours = r.hours || 0;
+  USAGE.start = ''; USAGE.end = '';
   loadUsage();
 }
-async function loadUsage() {
+async function loadUsage(opts) {
+  opts = opts || {};
   const pageEl = $('#page-usage');
   if (pageEl && !USAGE.data) pageEl.innerHTML = '<div class="card empty">正在加载用量统计…</div>';
+  if (opts.reloadHeat) {
+    USAGE.heat = null; USAGE.heatError = ''; USAGE.heatLoading = false; USAGE.heatSeq++;
+  }
+  let query;
+  if (USAGE.start && USAGE.end) {
+    query = 'start=' + encodeURIComponent(USAGE.start) + '&end=' + encodeURIComponent(USAGE.end);
+  } else {
+    query = USAGE.hours ? 'hours=' + USAGE.hours : 'days=' + (USAGE.days === 0 ? 'all' : USAGE.days);
+  }
   try {
-    USAGE.data = await api('/api/usage?' + (USAGE.hours ? 'hours=' + USAGE.hours : 'days=' + (USAGE.days === 0 ? 'all' : USAGE.days)));
+    USAGE.data = await api('/api/usage?' + query);
   } catch (e) {
     if (pageEl) pageEl.innerHTML = '<div class="card empty">加载失败：' + esc(e.message) +
       ' <button onclick="loadUsage()">重试</button></div>';
     return;
   }
   renderUsage();
+  if (!USAGE.heat && !USAGE.heatLoading) loadUsageHeat();
+}
+function refreshUsage() {
+  loadUsage({ reloadHeat: true });
 }
 function renderUsage() {
   const d = USAGE.data;
@@ -145,10 +170,14 @@ function renderUsage() {
   const today = hoursMode
     ? (tk.today || { in: 0, cached: 0, out: 0, thoughts: 0, cost: 0 })
     : (tdays[todayKey] || {});
+  const rangeActive = !hoursMode && !!(USAGE.start && USAGE.end && USAGE.key === 'range');
   const rangeName = UI_LANG === 'en'
-    ? (hoursMode ? 'Last 24 hours' : (tk.all ? 'All time' : (USAGE.days === 1 ? 'Today' : 'Last ' + USAGE.days + ' days')))
+    ? (hoursMode ? 'Last 24 hours'
+      : (rangeActive ? USAGE.start + ' to ' + USAGE.end
+        : (tk.all ? 'All time' : (USAGE.days === 1 ? 'Today' : 'Last ' + USAGE.days + ' days'))))
     : (hoursMode ? '近 24 小时'
-      : (tk.all ? '全部' : (USAGE.days === 1 ? '今日' : '近 ' + USAGE.days + ' 天')));
+      : (rangeActive ? USAGE.start + ' 至 ' + USAGE.end
+        : (tk.all ? '全部' : (USAGE.days === 1 ? '今日' : '近 ' + USAGE.days + ' 天'))));
 
   // ---- 趋势桶：31 天以上按月聚合，保留每日活跃点阵
   const monthlyChart = !hoursMode && labels.length > 30;
@@ -334,7 +363,7 @@ function renderUsage() {
   }).join('') : '';
   const modelLegend = top3.map((mm, i) =>
     '<span class="lg"><i class="' + segCls[i] + '"></i>' + esc(mlabels[mm] || mm) + '</span>').join('');
-  const todayOnly = USAGE.days === 1 && !hoursMode;
+  const todayOnly = USAGE.days === 1 && !hoursMode && !rangeActive;
   const shareCard = '<div class="card"><h2>模型生态占比 <span class="sub">Top 5 · 按 token</span></h2>' +
     modelShare +
     '<div class="legend-row"><span class="muted">合计 $' + (tt.cost || 0).toFixed(2) +
@@ -345,33 +374,6 @@ function renderUsage() {
       ? '<div class="' + chartClass + '"><div class="tokbars">' + modelStack + '</div></div><div class="legend-row">' + modelLegend + '</div>'
       : '<div class="empty">当前区间过长（' + labels.length + ' 天），切到近 7 / 30 天查看</div>') +
     '</div>';
-  // ---- 13 周活跃点阵
-  let heat13 = '';
-  if (!hoursMode && labels.length > 30) {
-    const vals = labels.map(k => {
-      const v = tdays[k] || {};
-      return (v.in || 0) + (v.cached || 0) + (v.out || 0) + (v.thoughts || 0);
-    });
-    const maxV = Math.max.apply(null, vals.concat([1]));
-    const maxLg = Math.log10(1 + maxV);
-    const lvl = v => v === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil(Math.log10(1 + v) / maxLg * 4)));
-    const firstDow = labels.length ? (new Date(labels[0] + 'T00:00:00').getDay() + 6) % 7 : 0;
-    const cells = labels.map((k, i) => {
-      const idx = i + firstDow;
-      return '<div class="hcell13 lv' + lvl(vals[i]) + '" style="grid-column:' + (Math.floor(idx / 7) + 1) +
-        ';grid-row:' + (idx % 7 + 1) + '" title="' + k + '：' + fmtTokens(vals[i]) + ' token"></div>';
-    }).join('');
-    const weeks = Math.ceil((labels.length + firstDow) / 7);
-    const activeDays = vals.filter(v => v > 0).length;
-    heat13 = '<div class="card" style="margin-top:14px">' +
-      '<h2>' + (labels.length <= 98 ? '13 周活跃点阵' : '活跃点阵') +
-        ' <span class="sub">近 ' + labels.length + ' 天 · 活跃 ' + activeDays + ' 天</span></h2>' +
-      '<div class="heat13" style="--weeks:' + weeks + '">' + cells + '</div>' +
-      '<div class="legend-row"><span class="muted">少</span>' +
-        '<span class="hcell13 lv0"></span><span class="hcell13 lv1"></span><span class="hcell13 lv2"></span>' +
-        '<span class="hcell13 lv3"></span><span class="hcell13 lv4"></span>' +
-        '<span class="muted">多</span><span class="muted" style="margin-left:auto">首次统计约 1 秒，之后走磁盘缓存</span></div></div>';
-  }
   const usageStat = (iconName, tone, val, label, sub, subOk) =>
     '<div class="am-stat usage-stat">' +
       '<div class="am-stat-label">' + label + '</div>' +
@@ -390,8 +392,10 @@ function renderUsage() {
       '<div><h1 class="am-page-title">用量统计</h1>' +
       '<div class="am-page-sub">来自 agy 会话库 gen_metadata · 成本按公开 API 单价估算，订阅账号实际不按 token 计费</div></div>' +
       '<div class="am-head-actions"><span class="seg">' + rangeSeg + '</span>' +
+      (rangeActive ? '<span class="hm-active">' + L('筛选 ', 'Filter ') + esc(USAGE.start) + ' ~ ' + esc(USAGE.end) +
+        '<button onclick="clearUsageRange()">' + L('清除', 'Clear') + '</button></span>' : '') +
       '<button class="am-btn-ghost" onclick="openUsageExport(\'usage\')">' + L('导出', 'Export') + '</button>' +
-      '<button class="am-btn-primary" onclick="loadUsage()">刷新</button></div>' +
+      '<button class="am-btn-primary" onclick="refreshUsage()">刷新</button></div>' +
     '</div>' +
     tabBar +
     '<div class="am-stat-row cols-4">' +
@@ -412,11 +416,13 @@ function renderUsage() {
         '缓存命中率', '缓存读 ' + fmtTokens(tt.cached) + ' / 输入 ' + fmtTokens(tt.in), hitRate >= 80) +
     '</div>' +
     (USAGE_TAB === 'overview' ? (
-    ((USAGE.days === 1 && !hoursMode) ? '' : '<div class="grid two" style="margin-top:14px">' +
+    (todayOnly ? '' : '<div class="grid two" style="margin-top:14px">' +
       '<div class="card"><h2>' + (monthlyChart ? '按月 token' : hoursMode ? '按小时 token' : '按日 token') + ' <span class="sub">' +
-        (UI_LANG === 'en'
-          ? (hoursMode ? 'Last 24 hours · ' + labels.length + ' hours' : (tk.all ? 'All ' + labels.length + ' days' : 'Last ' + (tk.days || USAGE.days) + ' days'))
-          : (hoursMode ? '近 24 小时 · ' + labels.length + ' 个小时' : (tk.all ? '全部 ' + labels.length + ' 天' : '近 ' + (tk.days || USAGE.days) + ' 天'))) + '</span></h2>' +
+        (rangeActive
+          ? (UI_LANG === 'en' ? rangeName + ' · ' + labels.length + ' days' : rangeName + ' · ' + labels.length + ' 天')
+          : (UI_LANG === 'en'
+            ? (hoursMode ? 'Last 24 hours · ' + labels.length + ' hours' : (tk.all ? 'All ' + labels.length + ' days' : 'Last ' + (tk.days || USAGE.days) + ' days'))
+            : (hoursMode ? '近 24 小时 · ' + labels.length + ' 个小时' : (tk.all ? '全部 ' + labels.length + ' 天' : '近 ' + (tk.days || USAGE.days) + ' 天')))) + '</span></h2>' +
         '<div class="chart-shell"><div class="chart-y"><span>' + fmtTokens(maxDayTok) + '</span><span>' + fmtTokens(maxDayTok / 2) + '</span><span>0</span></div>' +
         '<div class="chart-plot"><div class="chart-grid"><i></i><i></i><i></i></div>' +
         '<div class="' + chartClass + '"><div class="tokbars">' + (tokBars || '<div class="empty">暂无数据</div>') + '</div></div></div></div>' +
@@ -430,9 +436,11 @@ function renderUsage() {
         '<div class="' + chartClass + '"><div class="bars">' + (costBars || '<div class="empty">暂无数据</div>') + '</div></div></div></div>' +
         '<div class="legend-row"><span class="muted">峰值 $' + maxCost.toFixed(2) + '</span>' +
         '<span class="muted" style="margin-left:auto">' +
-        (UI_LANG === 'en'
-          ? (tk.all ? 'All-time total $' : (hoursMode ? '24h total $' : USAGE.days + 'd total $'))
-          : (tk.all ? '全部' : (hoursMode ? '24 小时' : USAGE.days + ' 天')) + '合计 $') +
+        (rangeActive
+          ? (UI_LANG === 'en' ? rangeName + ' total $' : rangeName + ' 合计 $')
+          : (UI_LANG === 'en'
+            ? (tk.all ? 'All-time total $' : (hoursMode ? '24h total $' : USAGE.days + 'd total $'))
+            : (tk.all ? '全部' : (hoursMode ? '24 小时' : USAGE.days + ' 天')) + '合计 $')) +
         costVals.reduce((a, b) => a + b, 0).toFixed(2) + '</span></div></div>') +
     '</div>' +
     (hoursMode ? '' : '<div class="grid" style="margin-top:14px"><div class="card">' +
@@ -445,7 +453,8 @@ function renderUsage() {
       '<div class="notice">' + esc(tk.note || '') + '</div></div></div>') +
     '<div class="' + (todayOnly ? 'grid' : 'grid two') + '" style="margin-top:14px">' +
       shareCard + (todayOnly ? '' : thrCard) +
-    '</div>' + heat13
+    '</div>' +
+    '<div id="usageHeatSlot">' + heatCardHtml() + '</div>'
     ) : '') +
     (USAGE_TAB === 'detail' ? (
     '<div class="card" style="margin-top:14px;padding:4px 0 0">' +
@@ -476,6 +485,9 @@ function usageExportCurrentLabel(source) {
     if (REQ.account) bits.push(L('账号', 'account') + ': ' + REQ.account);
     return bits.join(' · ');
   }
+  if (USAGE.start && USAGE.end) {
+    return L(USAGE.start + ' 至 ' + USAGE.end, USAGE.start + ' to ' + USAGE.end);
+  }
   if (USAGE.hours) return L('近 ' + USAGE.hours + ' 小时', 'last ' + USAGE.hours + ' hours');
   if (USAGE.days === 0) return L('全部历史', 'all history');
   if (USAGE.days === 1) return L('今日', 'Today');
@@ -494,6 +506,9 @@ function usageExportParams(source, scope, format) {
     if (REQ.model) p.set('model', REQ.model);
     if (REQ.status) p.set('status', String(REQ.status));
     if (REQ.account) p.set('account', REQ.account);
+  } else if (USAGE.start && USAGE.end) {
+    p.set('start', USAGE.start);
+    p.set('end', USAGE.end);
   } else {
     p.set('days', USAGE.days === 0 ? 'all' : String(USAGE.days));
     if (USAGE.hours) p.set('hours', String(USAGE.hours));
@@ -556,5 +571,251 @@ async function runUsageExport(source, btn) {
     if (btn) { btn.disabled = false; btn.textContent = old; }
     toast(L('导出失败：', 'Export failed: ') + e.message, true);
   }
+}
+
+/* ---- 全年用量热力图与单日详情（v1.7.3） ---- */
+function usageRangeActive() {
+  return !!(USAGE.start && USAGE.end && USAGE.key === 'range');
+}
+function heatLevel(tokens, maxTokens) {
+  if (!tokens) return 0;
+  const maxLg = Math.log10(1 + Math.max(1, maxTokens));
+  if (!maxLg) return 1;
+  return Math.min(4, Math.max(1, Math.ceil(Math.log10(1 + tokens) / maxLg * 4)));
+}
+function heatMonthLabel(date, en) {
+  const m = parseInt(String(date || '').slice(5, 7), 10) || 0;
+  if (en) {
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1] || ('M' + m);
+  }
+  return m + '月';
+}
+async function loadUsageHeat() {
+  if (USAGE.heatLoading) return;
+  if (USAGE.heat) { paintHeatmap(); return; }
+  USAGE.heatLoading = true;
+  USAGE.heatError = '';
+  paintHeatmap();
+  const seq = ++USAGE.heatSeq;
+  try {
+    const data = await api('/api/usage/heatmap');
+    if (seq !== USAGE.heatSeq) return;
+    USAGE.heat = data;
+  } catch (e) {
+    if (seq !== USAGE.heatSeq) return;
+    USAGE.heatError = e.message || String(e);
+  } finally {
+    if (seq === USAGE.heatSeq) {
+      USAGE.heatLoading = false;
+      paintHeatmap();
+    }
+  }
+}
+function paintHeatmap() {
+  const slot = $('#usageHeatSlot');
+  if (slot) slot.innerHTML = heatCardHtml();
+}
+function heatOpenDay(date) {
+  USAGE.dayDate = date;
+  USAGE.dayLoading = true;
+  USAGE.dayError = '';
+  USAGE.dayDetail = null;
+  const seq = ++USAGE.daySeq;
+  paintHeatmap();
+  api('/api/usage/day?date=' + encodeURIComponent(date)).then(function (d) {
+    if (seq !== USAGE.daySeq) return;
+    USAGE.dayDetail = d;
+    USAGE.dayLoading = false;
+    paintHeatmap();
+  }).catch(function (e) {
+    if (seq !== USAGE.daySeq) return;
+    USAGE.dayError = e.message || String(e);
+    USAGE.dayLoading = false;
+    paintHeatmap();
+  });
+}
+function heatCloseDetail() {
+  USAGE.daySeq++;
+  USAGE.dayDate = '';
+  USAGE.dayDetail = null;
+  USAGE.dayLoading = false;
+  USAGE.dayError = '';
+  paintHeatmap();
+}
+function heatDayClick(date, ev) {
+  if (ev && ev.shiftKey && USAGE.heatAnchor) {
+    const a = USAGE.heatAnchor, b = date;
+    if (USAGE.key !== 'range') USAGE.lastRange = { key: USAGE.key, days: USAGE.days, hours: USAGE.hours };
+    USAGE.start = a < b ? a : b;
+    USAGE.end = a < b ? b : a;
+    USAGE.key = 'range';
+    USAGE.hours = 0;
+    loadUsage();
+  } else {
+    USAGE.heatAnchor = date;
+  }
+  heatOpenDay(date);
+}
+function clearUsageRange() {
+  USAGE.start = '';
+  USAGE.end = '';
+  const prev = USAGE.lastRange || { key: 'd7', days: 7, hours: 0 };
+  USAGE.key = prev.key;
+  USAGE.days = prev.days;
+  USAGE.hours = prev.hours || 0;
+  loadUsage();
+}
+function heatDetailHtml(d) {
+  const en = UI_LANG === 'en';
+  if (d.empty) return '<div class="empty">' + L('当天无用量记录', 'No usage recorded on this day') + '</div>';
+  const hit = d.cache_hit_rate == null ? '—' : Number(d.cache_hit_rate).toFixed(1) + '%';
+  const reqSub = d.requests_source === 'log'
+    ? L('来自请求日志', 'from request log')
+    : L('请求日志无明细，按生成次数', 'no request-log rows; generations fallback');
+  const tokenSub = L('输入 ', 'Input ') + fmtTokens(d.in || 0) + ' · ' +
+    L('缓存 ', 'Cached ') + fmtTokens(d.cached || 0) + ' · ' +
+    L('输出 ', 'Output ') + fmtTokens((d.out || 0) + (d.thoughts || 0));
+  const costSub = (d.saved || 0) > 0
+    ? L('缓存节省 $', 'cache savings $') + Number(d.saved).toFixed(2)
+    : L('按公开单价估算', 'estimated at public prices');
+  const cacheable = (d.in || 0) + (d.cached || 0);
+  let html = '<div class="hm-stats">' +
+    '<div class="hm-stat"><div class="l">' + L('Token', 'Tokens') + '</div><div class="v">' +
+      fmtTokens(d.tokens || 0) + '</div><div class="s">' + esc(tokenSub) + '</div></div>' +
+    '<div class="hm-stat"><div class="l">' + L('请求', 'Requests') + '</div><div class="v">' +
+      Number(d.requests || 0).toLocaleString('en-US') + '</div><div class="s">' + esc(reqSub) + '</div></div>' +
+    '<div class="hm-stat"><div class="l">' + L('成本', 'Cost') + '</div><div class="v">$' +
+      Number(d.cost || 0).toFixed(2) + '</div><div class="s">' + esc(costSub) + '</div></div>' +
+    '<div class="hm-stat"><div class="l">' + L('缓存命中率', 'Cache hit rate') + '</div><div class="v">' +
+      hit + '</div><div class="s">' + esc(L('缓存读 ', 'Cache read ') + fmtTokens(d.cached || 0) +
+      ' / ' + L('输入 ', 'input ') + fmtTokens(cacheable)) + '</div></div>' +
+    '</div>';
+  if (d.has_hourly) {
+    const hours = d.hours || [];
+    const maxH = Math.max.apply(null, hours.concat([0]));
+    const bars = hours.map(function (v, i) {
+      const h = maxH ? Math.max(v ? 2 : 0, Math.round((v || 0) / maxH * 68)) : 0;
+      const label = i + (en ? ': ' : ' 点：') + fmtTokens(v || 0) + ' token';
+      return '<div class="hb" title="' + esc(label) + '"><i style="height:' + h + 'px"></i><b>' +
+        ([0, 6, 12, 18, 23].indexOf(i) >= 0 ? i + (en ? 'h' : '时') : '') + '</b></div>';
+    }).join('');
+    html += '<div class="hm-detail-h"><b>' + L('小时趋势', 'Hourly trend') + '</b>' +
+      '<span class="sub-inline">' + L('Token（新增输入+输出+思考，不含缓存命中）',
+        'tokens (new input + output + thoughts, excluding cache hit)') + '</span></div>' +
+      '<div class="hm-hours">' + bars + '</div>';
+  } else {
+    html += '<div class="notice">' + L('没有小时明细，仅显示按天汇总。',
+      'No hourly detail; daily summary only.') + '</div>';
+  }
+  const models = (d.models || []).slice(0, 6);
+  if (models.length) {
+    html += '<div class="hm-detail-h"><b>' + L('模型分布', 'Models') + '</b></div><div class="hm-models">' +
+      models.map(function (m) {
+        return '<div class="hm-mrow"><span class="nm" title="' + esc(m.model || '') + '">' +
+          esc(m.label || m.model || 'unknown') + '</span><span class="tok">' +
+          fmtTokens(m.tokens || 0) + ' token · ' + Number(m.runs || 0).toLocaleString('en-US') +
+          (en ? ' runs' : ' 次') + '</span><b>$' + Number(m.cost || 0).toFixed(2) + '</b></div>';
+      }).join('') + '</div>';
+  }
+  if (d.detail_only_daily) {
+    html += '<div class="notice">' + L('该日期已超过明细保留期，仅显示按天汇总。',
+      'This date is beyond the detail retention period; daily summary only.') + '</div>';
+  } else if (!d.request_log || !d.request_log.available) {
+    html += '<div class="notice">' + L('请求日志里没有这一天的明细（可能超过保留期），请求数按会话库生成次数显示。',
+      'No request-log rows for this day (possibly beyond detail retention); request count uses generations from the usage DB.') + '</div>';
+  }
+  return html;
+}
+function heatCardHtml() {
+  const title = L('全年用量热力图', 'Annual usage heatmap');
+  const h = USAGE.heat;
+  if (!h) {
+    if (USAGE.heatError) {
+      return '<div class="card" id="usageHeatCard" style="margin-top:14px"><h2>' + title + '</h2>' +
+        '<div class="empty">' + L('热力图加载失败：', 'Failed to load heatmap: ') + esc(USAGE.heatError) +
+        ' <button class="am-btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="loadUsageHeat()">' +
+        L('重试', 'Retry') + '</button></div></div>';
+    }
+    return '<div class="card" id="usageHeatCard" style="margin-top:14px"><h2>' + title + '</h2>' +
+      '<div class="empty">' + L('正在加载近 365 天热力图…', 'Loading the last 365 days…') + '</div></div>';
+  }
+  const en = UI_LANG === 'en';
+  const days = h.days || [];
+  const weeks = h.weeks || 53;
+  const firstDow = h.first_dow || 0;
+  const maxV = h.max_tokens || 0;
+  const monthLabels = new Array(weeks + 1).fill('');
+  let lastMonth = '';
+  let cells = '';
+  const selDate = USAGE.dayDate || '';
+  const rActive = usageRangeActive();
+  days.forEach(function (d, i) {
+    const idx = i + firstDow;
+    const col = Math.floor(idx / 7) + 1;
+    const row = (idx % 7) + 1;
+    const lvl = heatLevel(d.tokens || 0, maxV);
+    const month = String(d.date || '').slice(0, 7);
+    if (month && month !== lastMonth) {
+      lastMonth = month;
+      if (col <= weeks && !monthLabels[col]) monthLabels[col] = heatMonthLabel(d.date, en);
+    }
+    const cls = ['hm-cell', 'lv' + lvl];
+    if (d.date === h.today) cls.push('today');
+    if (rActive && d.date >= USAGE.start && d.date <= USAGE.end) cls.push('in-range');
+    if (d.date === selDate) cls.push('sel');
+    const tip = d.date + L('：', ': ') + fmtTokens(d.tokens || 0) + ' token · ' +
+      Number(d.runs || 0).toLocaleString('en-US') + L(' 次', ' runs') +
+      ' · $' + Number(d.cost || 0).toFixed(2) +
+      (d.hit_rate == null ? '' : ' · ' + L('命中 ', 'hit ') + Number(d.hit_rate).toFixed(1) + '%');
+    cells += '<button type="button" class="' + cls.join(' ') + '" style="grid-column:' + col +
+      ';grid-row:' + row + '" title="' + esc(tip) + '" aria-label="' + esc(tip) +
+      '" onclick="heatDayClick(\'' + esc(d.date) + '\', event)"></button>';
+  });
+  let monthHtml = '';
+  for (let c = 1; c <= weeks; c++) {
+    if (monthLabels[c]) monthHtml += '<span style="grid-column:' + c + '">' + esc(monthLabels[c]) + '</span>';
+  }
+  const statLine = en
+    ? 'Last ' + days.length + ' days · ' + Number(h.active_days || 0) + ' active · ' +
+      fmtTokens(h.total_tokens || 0) + ' tokens · ' + Number(h.total_runs || 0) + ' generations · $' +
+      Number(h.total_cost || 0).toFixed(2)
+    : '近 ' + days.length + ' 天 · 活跃 ' + Number(h.active_days || 0) + ' 天 · 合计 ' +
+      fmtTokens(h.total_tokens || 0) + ' token · ' + Number(h.total_runs || 0) + ' 次 · $' +
+      Number(h.total_cost || 0).toFixed(2);
+  const body = days.length
+    ? '<div class="hm-scroll"><div class="hm-inner" style="--weeks:' + weeks + '">' +
+        '<div class="hm-months">' + monthHtml + '</div>' +
+        '<div class="hm-grid">' + cells + '</div>' +
+      '</div></div>'
+    : '<div class="empty">' + L('暂无用量记录', 'No usage recorded yet') + '</div>';
+  const legend = '<div class="legend-row hm-legend"><span class="muted">' + L('少', 'Less') + '</span>' +
+    '<span class="hm-cell lv0"></span><span class="hm-cell lv1"></span><span class="hm-cell lv2"></span>' +
+    '<span class="hm-cell lv3"></span><span class="hm-cell lv4"></span>' +
+    '<span class="muted">' + L('多', 'More') + '</span>' +
+    '<span class="muted" style="margin-left:auto">' +
+      L('点击某天看详情；按住 Shift 点击另一天选区间并应用筛选',
+        'Click a day for details; Shift-click another day to select a range and apply it as the filter') +
+    '</span></div>';
+  let detail = '';
+  if (USAGE.dayDate) {
+    const head = '<div class="hm-detail-h"><b>' + esc(USAGE.dayDate) + L(' 当天详情', ' details') + '</b>' +
+      '<span class="hm-grow"></span>' +
+      '<button class="am-btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="heatCloseDetail()">' +
+      L('收起', 'Close') + '</button></div>';
+    if (USAGE.dayLoading) {
+      detail = '<div class="hm-detail">' + head + '<div class="empty">' +
+        L('正在加载当天详情…', 'Loading day details…') + '</div></div>';
+    } else if (USAGE.dayError) {
+      detail = '<div class="hm-detail">' + head + '<div class="empty">' +
+        L('加载失败：', 'Load failed: ') + esc(USAGE.dayError) +
+        ' <button class="am-btn-ghost" style="padding:4px 10px;font-size:11.5px" onclick="heatOpenDay(\'' +
+        esc(USAGE.dayDate) + '\')">' + L('重试', 'Retry') + '</button></div></div>';
+    } else if (USAGE.dayDetail) {
+      detail = '<div class="hm-detail">' + head + heatDetailHtml(USAGE.dayDetail) + '</div>';
+    }
+  }
+  return '<div class="card" id="usageHeatCard" style="margin-top:14px">' +
+    '<h2>' + title + ' <span class="sub">' + esc(statLine) + '</span></h2>' +
+    body + legend + detail + '</div>';
 }
 

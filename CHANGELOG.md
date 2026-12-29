@@ -5,6 +5,14 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.3（全年用量热力图：53 周 × 7 天，点选单日详情与 Shift 区间筛选）
+
+- **全年热力图常驻用量概览**：替换旧版 13 周只读点阵，固定展示近 365 天（53 周 × 7 天）按日用量格子，含月份标签、今日标记、5 级色阶与悬停提示（日期 / Token / 生成次数 / 成本 / 缓存命中率），顶部汇总活跃天数、总 Token、生成次数与估算成本；窄屏横向滚动。新增 `GET /api/usage/heatmap`（回环 + 会话令牌校验），结果复用 token 账本缓存并补齐无记录的日期为空格。
+- **点击某天展开详情**：新增 `GET /api/usage/day?date=YYYY-MM-DD`，点击热力图格子显示当天 Token / 请求 / 成本 / 缓存命中率四张指标卡、24 小时 Token 柱状趋势（新增输入 + 输出 + 思考，不含缓存命中）与模型分布。请求数优先取请求日志行数（标「来自请求日志」），请求日志无明细时回退为 token 账本的生成次数并明确提示；超过保留期、没有小时明细的日期只显示按天汇总并标注；非法或未来日期返回 400。
+- **Shift 选区间并应用筛选**：先点一天作为起点，再按住 Shift 点击另一天选择含首尾的本地日期区间，立即应用到整个用量页（趋势、成本、模型、项目等）并高亮区间内格子；`/api/usage`、`/api/usage/export` 与底层 `agy_token_usage` / `agy_token_events` / `agy_request_log_rows` 均支持 `start` / `end`（需成对出现、`start ≤ end`，最长 3660 天）；`#/usage?start=&end=` 可直接分享 / 刷新。标题栏显示当前区间与「清除」，清除后恢复原相对范围；导出弹窗识别区间筛选，文件名带 `range-YYYY-MM-DD_YYYY-MM-DD`，选「全部历史」仍会清空区间与请求筛选。用量账本区间结束日期晚于今天时夹到今天。
+- **请求日志区间一致性**：请求日志的 transcript mtime 预筛余量由 1 小时放宽到 24 小时，避免 `cp -p` / 备份恢复 / 时钟偏移在日期区间查询时漏掉当天事件；结果仍由行时间戳精确过滤。
+- **测试与文档**：新增 `tests/test_usage_heatmap.py`（14 项：区间过滤与缓存隔离、区间校验 / 未来日期夹取、事件与请求日志区间、热力图 365 天 / 53 周与汇总、单日详情请求日志 / 回退 / 仅日汇总 / 空日期 / 非法日期、`/api/usage` 区间校验转发、热力图与单日接口鉴权、导出区间与 `scope=all` 清空）；`tests/test_usage_export.py` 增区间导出用例；全量 `481` 项测试通过。
+
 ### 1.7.2（用量导出：CSV / Excel .xlsx，当前筛选或全部历史）
 
 - **导出入口**：用量统计页与请求日志页右上新增「导出」按钮，弹窗可选格式（`Excel (.xlsx)` / `CSV (.csv)`）和范围（「当前筛选」或「全部历史」；请求日志页会把当前的时间 / 模型 / 状态码 / 账号筛选一并带入，选「全部历史」则忽略所有筛选）。

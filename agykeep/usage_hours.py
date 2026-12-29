@@ -15,6 +15,14 @@ from . import util as mod_util
 
 
 
+def parse_date(text):
+    """解析 YYYY-MM-DD；非法返回 None。"""
+    try:
+        return datetime.strptime(str(text or "").strip(), "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
 def _entry_mtime(item) -> float:
     try:
         return float(item[0])
@@ -106,17 +114,45 @@ def _agy_conv_dirs() -> list[str]:
 
 
 
-def agy_token_usage(days: int = 7, force: bool = False) -> dict:
-    """汇总近 N 天 agy 会话的真实 token 用量（input/output/cached/thoughts + 估价）。"""
+def agy_token_usage(days: int = 7, force: bool = False,
+                    start: str | None = None, end: str | None = None) -> dict:
+    """汇总近 N 天或指定日期区间（start/end，YYYY-MM-DD）的真实 token 用量。"""
     global _AGY_USAGE_FILE_CACHE
     _usage_disk_ensure_loaded()
-    all_mode = days <= 0          # days<=0：从最早一条记录算到今天（「全部」）
-    cache_key = 0 if all_mode else days
+    today_date = datetime.now().date()
+    range_mode = bool(start or end)
+    range_start = range_end = None
+    if range_mode:
+        raw_start = start or end
+        raw_end = end or start
+        range_start = parse_date(raw_start)
+        range_end = parse_date(raw_end)
+        if range_start is None or range_end is None:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        if range_start > range_end:
+            range_start, range_end = range_end, range_start
+        if range_end > today_date:
+            range_end = today_date
+        if range_start > today_date:
+            range_start = today_date
+        span = (range_end - range_start).days + 1
+        if span > 3660:
+            raise ValueError("日期区间不能超过 10 年")
+        days = span
+    all_mode = (not range_mode) and days <= 0   # days<=0：从最早一条记录算到今天（「全部」）
+    if range_mode:
+        cache_key = "range:%s:%s" % (range_start.isoformat(), range_end.isoformat())
+    else:
+        cache_key = 0 if all_mode else days
     with mod_state._AGY_USAGE_LOCK:
         hit = mod_state._AGY_USAGE_AGG.get(cache_key)
         if not force and hit and mod_util.now() - hit["ts"] < 120:
             return hit["data"]
-    cutoff_ts = 0.0 if all_mode else (datetime.now() - timedelta(days=days + 2)).timestamp()
+    if range_mode:
+        cutoff_ts = (datetime.combine(range_start, datetime.min.time())
+                     - timedelta(days=2)).timestamp()
+    else:
+        cutoff_ts = 0.0 if all_mode else (datetime.now() - timedelta(days=days + 2)).timestamp()
     paths = []
     for d in _agy_conv_dirs():
         try:
@@ -190,8 +226,12 @@ def agy_token_usage(days: int = 7, force: bool = False) -> dict:
                          "days": days, "updated": int(mod_util.now())}
 
     # 只保留窗口内的日期
-    today = datetime.now().date()
-    if all_mode:
+    today = today_date
+    if range_mode:
+        days = (range_end - range_start).days + 1
+        day_keys = [(range_start + timedelta(days=i)).strftime("%Y-%m-%d")
+                    for i in range(days)]
+    elif all_mode:
         start = today
         if day_totals:
             try:
@@ -285,6 +325,8 @@ def agy_token_usage(days: int = 7, force: bool = False) -> dict:
         "ok": True,
         "days": days,
         "all": all_mode,
+        "start": range_start.strftime("%Y-%m-%d") if range_mode else "",
+        "end": range_end.strftime("%Y-%m-%d") if range_mode else "",
         "model_labels": {m: mod_quota.model_label(m) for m in all_models},
         "day_labels": day_keys,
         "days_data": out_days,
@@ -417,9 +459,19 @@ def agy_token_usage_hours(hours: int = 24) -> dict:
 
 
 
-def usage_payload(store: dict, quotas: dict, days: int = 7, hours: int = 0) -> dict:
+def usage_payload(store: dict, quotas: dict, days: int = 7, hours: int = 0,
+                  start: str = "", end: str = "") -> dict:
     calls = mod_calls._all_calls()
-    stat_days = 1 if hours else days
+    range_mode = bool(start or end) and not hours
+    if range_mode:
+        range_start = parse_date(start)
+        range_end = parse_date(end)
+        if range_start is None or range_end is None:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        stat_days = max(1, abs((range_end - range_start).days) + 1)
+    else:
+        range_start = range_end = None
+        stat_days = 1 if hours else days
     stats = mod_calls._calls_stats(calls, stat_days)
     trend = mod_quota_stats.quota_history_trend(stat_days)
     accounts = []
@@ -457,11 +509,18 @@ def usage_payload(store: dict, quotas: dict, days: int = 7, hours: int = 0) -> d
         ev = {**ev, "rows": [r for r in ev.get("rows") or [] if r.get("ts", 0) >= cutoff],
               "performance": mod_usage_events._model_performance([r for r in ev.get("rows") or [] if r.get("ts", 0) >= cutoff]),
               "total": tokens["totals"]["runs"], "days": 1}
+    elif range_mode:
+        tokens = agy_token_usage(0, start=start, end=end)
+        days = tokens.get("days", days) or days
+        ev = mod_usage_events.agy_token_events(0, limit=600, start=start, end=end)
     else:
         tokens = agy_token_usage(days)
         ev = mod_usage_events.agy_token_events(days, limit=600)
     return {
         "ok": True, "days": days, "hours": hours, "generated_at": mod_util.now(),
+        "start": range_start.strftime("%Y-%m-%d") if range_mode else "",
+        "end": range_end.strftime("%Y-%m-%d") if range_mode else "",
+        "range": range_mode,
         "totals": stats["totals"], "day_labels": stats["days"],
         "day_counts": [stats["days_global"].get(k, 0) for k in stats["days"]],
         "accounts": accounts, "log_dir": str(mod_state.LOG_DIR), "log_files": len(mod_calls._log_files()),

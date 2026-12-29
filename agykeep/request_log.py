@@ -339,10 +339,29 @@ def _req_aggregate(rows) -> dict:
 
 
 def agy_request_log_rows(days: int = 7, model: str = "", status: int = 0,
-                         account: str = "", switch_log: list | None = None) -> tuple[list, dict]:
-    """过滤后的全量请求行（时间倒序）及元信息，供请求日志分页与导出复用。"""
-    days = max(0, min(3650, int(days)))
-    cutoff = 0.0 if days <= 0 else (datetime.now() - timedelta(days=days)).timestamp()
+                         account: str = "", switch_log: list | None = None,
+                         start: str | None = None, end: str | None = None) -> tuple[list, dict]:
+    """过滤后的全量请求行（时间倒序）及元信息，供请求日志分页与导出复用。
+
+    可传 ``start``/``end``（YYYY-MM-DD，本地日期，含首尾）代替 ``days``。
+    """
+    range_mode = bool(start or end)
+    until = None
+    if range_mode:
+        d1 = mod_usage_hours.parse_date(start or end)
+        d2 = mod_usage_hours.parse_date(end or start)
+        if d1 is None or d2 is None:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        if d1 > d2:
+            d1, d2 = d2, d1
+        cutoff = datetime.combine(d1, datetime.min.time()).timestamp()
+        until = datetime.combine(d2 + timedelta(days=1), datetime.min.time()).timestamp()
+        days = (d2 - d1).days + 1
+        range_start, range_end = d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d")
+    else:
+        days = max(0, min(3650, int(days)))
+        cutoff = 0.0 if days <= 0 else (datetime.now() - timedelta(days=days)).timestamp()
+        range_start = range_end = ""
     paths = []
     for folder in mod_usage_hours._agy_conv_dirs():
         try:
@@ -360,9 +379,10 @@ def agy_request_log_rows(days: int = 7, model: str = "", status: int = 0,
         # 都不可能进入窗口，直接跳过，避免 >600 个会话时每页重复解析旧文件。
         if cutoff:
             try:
-                # 预留 1 小时余量，防止 cp -p/备份恢复把 mtime 回拨导致漏行；
-                # 多解析少量文件只会浪费一点 CPU，结果仍由 rows 的 ts 过滤决定。
-                if os.stat(_request_transcript_path(path)).st_mtime < cutoff - 3600:
+                # 预留 24 小时余量，防止 cp -p/备份恢复/时钟偏移把 mtime 回拨
+                # 导致漏行；多解析少量文件只会浪费一点 CPU，结果仍由 rows 的 ts
+                # 过滤决定。日期区间查询（start/end）尤其需要这个余量。
+                if os.stat(_request_transcript_path(path)).st_mtime < cutoff - 86400:
                     continue
             except OSError:
                 pass
@@ -374,7 +394,7 @@ def agy_request_log_rows(days: int = 7, model: str = "", status: int = 0,
             skipped_files += 1
         if data:
             rows.extend(data)
-    rows = [r for r in rows if r["ts"] >= cutoff]
+    rows = [r for r in rows if r["ts"] >= cutoff and (until is None or r["ts"] < until)]
     models = sorted({r["model"] for r in rows if r["model"]})
     if model:
         rows = [r for r in rows if r["model"] == model]
@@ -402,6 +422,8 @@ def agy_request_log_rows(days: int = 7, model: str = "", status: int = 0,
     rows.sort(key=lambda r: r["ts"], reverse=True)
     return rows, {
         "days": days,
+        "start": range_start,
+        "end": range_end,
         "models": models,
         "account_options": account_options,
         "skipped_files": skipped_files,

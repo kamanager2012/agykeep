@@ -310,11 +310,23 @@ def _model_performance(rows: list[dict]) -> list[dict]:
 
 
 
-def agy_token_events(days: int = 7, limit: int = 200) -> dict:
+def agy_token_events(days: int = 7, limit: int = 200,
+                     start: str | None = None, end: str | None = None) -> dict:
     """逐请求明细（时间倒序）：每次生成的模型、token、成本、缓存命中率。"""
     global _AGY_USAGE_FILE_CACHE
-    cutoff = 0.0 if days <= 0 else (datetime.now() - timedelta(days=days)).timestamp()
-    agg = mod_usage_hours.agy_token_usage(days)          # 复用文件缓存，拿到已解析的结果
+    range_mode = bool(start or end)
+    until = None
+    if range_mode:
+        agg = mod_usage_hours.agy_token_usage(0, start=start, end=end)
+        d1 = mod_usage_hours.parse_date(agg.get("start"))
+        d2 = mod_usage_hours.parse_date(agg.get("end"))
+        if d1 is None or d2 is None:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        cutoff = datetime.combine(d1, datetime.min.time()).timestamp()
+        until = datetime.combine(d2 + timedelta(days=1), datetime.min.time()).timestamp()
+    else:
+        cutoff = 0.0 if days <= 0 else (datetime.now() - timedelta(days=days)).timestamp()
+        agg = mod_usage_hours.agy_token_usage(days)          # 复用文件缓存，拿到已解析的结果
     rows = []
     with mod_state._AGY_USAGE_LOCK:
         cache = dict(mod_state._AGY_USAGE_FILE_CACHE)
@@ -341,7 +353,7 @@ def agy_token_events(days: int = 7, limit: int = 200) -> dict:
             ts, model, inp, out, cached, thoughts = ev[:6]
             total = ev[6] if len(ev) > 6 else None
             ttft = ev[7] if len(ev) > 7 else None
-            if ts < cutoff:
+            if ts < cutoff or (until is not None and ts >= until):
                 continue
             pin, pout, pcache = _model_price(model)
             cost = (inp / 1e6 * pin + cached / 1e6 * pcache

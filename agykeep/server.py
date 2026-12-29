@@ -32,6 +32,7 @@ from . import switch as mod_switch
 from . import targets as mod_targets
 from . import update as mod_update
 from . import usage_export as mod_usage_export
+from . import usage_heatmap as mod_usage_heatmap
 from . import usage_hours as mod_usage_hours
 from . import util as mod_util
 from . import vault as mod_vault
@@ -285,14 +286,27 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
             elif path.path == "/api/usage":
                 qs = dict(urllib.parse.parse_qsl(path.query or ""))
                 hours = 0
-                try:
-                    raw_days = (qs.get("days") or "7").strip().lower()
-                    days = 0 if raw_days in ("all", "0", "全部") else max(1, min(3650, int(raw_days)))
-                    raw_hours = (qs.get("hours") or "").strip()
-                    if raw_hours:
-                        hours = max(1, min(24, int(raw_hours)))
-                except ValueError:
-                    days, hours = 7, 0
+                start = (qs.get("start") or "").strip()
+                end = (qs.get("end") or "").strip()
+                if start or end:
+                    d1 = mod_usage_hours.parse_date(start)
+                    d2 = mod_usage_hours.parse_date(end)
+                    if (not start or not end or d1 is None or d2 is None or d1 > d2):
+                        self._json({"error": "start/end 需为 YYYY-MM-DD 且 start ≤ end"}, 400)
+                        return
+                    days = (d2 - d1).days + 1
+                    if days > 3660:
+                        self._json({"error": "日期区间不能超过 10 年"}, 400)
+                        return
+                else:
+                    try:
+                        raw_days = (qs.get("days") or "7").strip().lower()
+                        days = 0 if raw_days in ("all", "0", "全部") else max(1, min(3650, int(raw_days)))
+                        raw_hours = (qs.get("hours") or "").strip()
+                        if raw_hours:
+                            hours = max(1, min(24, int(raw_hours)))
+                    except ValueError:
+                        days, hours = 7, 0
                 with mod_util.file_lock():
                     before = copy.deepcopy(mod_accounts.get_store())
                     working = copy.deepcopy(before)
@@ -301,7 +315,21 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                         mod_accounts.save_store(working)
                     store = copy.deepcopy(working)
                 quotas = mod_quota.cached_quotas(store)
-                self._json(mod_usage_hours.usage_payload(store, quotas, days=days, hours=hours))
+                try:
+                    payload = mod_usage_hours.usage_payload(
+                        store, quotas, days=days, hours=hours, start=start, end=end)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                self._json(payload)
+            elif path.path == "/api/usage/heatmap":
+                self._json(mod_usage_heatmap.heatmap_payload())
+            elif path.path == "/api/usage/day":
+                qs = dict(urllib.parse.parse_qsl(path.query or ""))
+                try:
+                    self._json(mod_usage_heatmap.day_payload(qs.get("date") or ""))
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
             elif path.path == "/api/usage/export":
                 qs = dict(urllib.parse.parse_qsl(path.query or ""))
                 fmt = (qs.get("format") or "csv").strip().lower()
@@ -309,14 +337,27 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     self._json({"error": "format 只支持 csv 或 xlsx"}, 400)
                     return
                 hours = 0
-                try:
-                    raw_days = (qs.get("days") or "7").strip().lower()
-                    days = 0 if raw_days in ("all", "0", "全部") else max(1, min(3650, int(raw_days)))
-                    raw_hours = (qs.get("hours") or "").strip()
-                    if raw_hours:
-                        hours = max(1, min(24, int(raw_hours)))
-                except ValueError:
-                    days, hours = 7, 0
+                start = (qs.get("start") or "").strip()
+                end = (qs.get("end") or "").strip()
+                if start or end:
+                    d1 = mod_usage_hours.parse_date(start)
+                    d2 = mod_usage_hours.parse_date(end)
+                    if (not start or not end or d1 is None or d2 is None or d1 > d2):
+                        self._json({"error": "start/end 需为 YYYY-MM-DD 且 start ≤ end"}, 400)
+                        return
+                    days = (d2 - d1).days + 1
+                    if days > 3660:
+                        self._json({"error": "日期区间不能超过 10 年"}, 400)
+                        return
+                else:
+                    try:
+                        raw_days = (qs.get("days") or "7").strip().lower()
+                        days = 0 if raw_days in ("all", "0", "全部") else max(1, min(3650, int(raw_days)))
+                        raw_hours = (qs.get("hours") or "").strip()
+                        if raw_hours:
+                            hours = max(1, min(24, int(raw_hours)))
+                    except ValueError:
+                        days, hours = 7, 0
                 model = (qs.get("model") or "").strip()
                 account = (qs.get("account") or "").strip()
                 try:
@@ -325,6 +366,7 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     status = 0
                 if (qs.get("scope") or "").strip().lower() == "all":
                     days, hours, model, status, account = 0, 0, "", 0, ""
+                    start, end = "", ""
                 with mod_util.file_lock():
                     store = copy.deepcopy(mod_accounts.get_store())
                 timeline = mod_update.request_account_timeline(store)
@@ -332,12 +374,14 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     result = mod_usage_export.build_export(
                         days=days, hours=hours, model=model, status=status,
                         account=account, switch_log=timeline,
-                        lang=(qs.get("lang") or "zh").strip().lower(), fmt=fmt)
+                        lang=(qs.get("lang") or "zh").strip().lower(), fmt=fmt,
+                        start=start or None, end=end or None)
                 except ValueError as exc:
                     self._json({"error": str(exc)}, 400)
                     return
                 mod_conversations.audit_log(
                     "usage_export", format=fmt, days=result["days"], hours=result["hours"],
+                    range_start=result.get("start") or "", range_end=result.get("end") or "",
                     filtered=bool(model or status or account), rows=len(result["rows"]))
                 self._send(
                     200, result["data"], result["content_type"],

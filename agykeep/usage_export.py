@@ -83,6 +83,7 @@ _T = {
         "hourly_col": "时段",
         "range_all": "全部历史",
         "range_today": "今日 / 近 1 天",
+        "range_custom": "{start} 至 {end}",
         "last_days": "近 {n} 天",
         "last_hours": "近 {n} 小时",
         "filters_none": "无",
@@ -154,6 +155,7 @@ _T = {
         "hourly_col": "Hour",
         "range_all": "All history",
         "range_today": "Today / last 1 day",
+        "range_custom": "{start} to {end}",
         "last_days": "Last {n} days",
         "last_hours": "Last {n} hours",
         "filters_none": "none",
@@ -192,6 +194,8 @@ def _tz_label(dt: datetime) -> str:
 def _range_label(data: dict, t: dict) -> str:
     if data.get("hours"):
         return t["last_hours"].format(n=data["hours"])
+    if data.get("start") and data.get("end"):
+        return t["range_custom"].format(start=data["start"], end=data["end"])
     days = int(data.get("days") or 0)
     if days == 0:
         return t["range_all"]
@@ -238,16 +242,36 @@ def _request_stats(rows: list[dict]) -> tuple[dict, list[dict]]:
 
 def collect_export(days: int = 7, hours: int = 0, model: str = "", status: int = 0,
                    account: str = "", switch_log: list | None = None,
-                   now: float | None = None, with_usage: bool = True) -> dict:
+                   now: float | None = None, with_usage: bool = True,
+                   start: str | None = None, end: str | None = None) -> dict:
     """收集当前筛选下的请求日志与 token 用量；只读、不写任何文件。"""
     now = float(time.time() if now is None else now)
     hours = max(1, min(24, int(hours or 0))) if hours else 0
     days = max(0, min(3650, int(days)))
+    range_mode = bool(start or end) and not hours
+    range_start = range_end = ""
+    if range_mode:
+        d1 = mod_usage_hours.parse_date(start or end)
+        d2 = mod_usage_hours.parse_date(end or start)
+        if d1 is None or d2 is None:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        if d1 > d2:
+            d1, d2 = d2, d1
+        span = (d2 - d1).days + 1
+        if span > 3660:
+            raise ValueError("日期区间不能超过 10 年")
+        days = span
+        range_start, range_end = d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d")
     if hours:
         days = 1
-    query_days = 1 if hours else days
-    rows, meta = mod_request_log.agy_request_log_rows(
-        days=query_days, model=model, status=status, account=account, switch_log=switch_log)
+    if range_mode:
+        rows, meta = mod_request_log.agy_request_log_rows(
+            days=0, model=model, status=status, account=account, switch_log=switch_log,
+            start=start, end=end)
+    else:
+        query_days = 1 if hours else days
+        rows, meta = mod_request_log.agy_request_log_rows(
+            days=query_days, model=model, status=status, account=account, switch_log=switch_log)
     if hours:
         cutoff = now - hours * 3600
         rows = [r for r in rows if float(r.get("ts") or 0) >= cutoff]
@@ -255,12 +279,19 @@ def collect_export(days: int = 7, hours: int = 0, model: str = "", status: int =
     if with_usage:
         if hours:
             tokens = mod_usage_hours.agy_token_usage_hours(hours) or {}
+        elif range_mode:
+            tokens = mod_usage_hours.agy_token_usage(0, start=start, end=end) or {}
+            days = tokens.get("days", days) or days
+            range_start = tokens.get("start") or range_start
+            range_end = tokens.get("end") or range_end
         else:
             tokens = mod_usage_hours.agy_token_usage(days) or {}
     overall, model_stats = _request_stats(rows)
     return {
         "days": days,
         "hours": hours,
+        "start": range_start,
+        "end": range_end,
         "model": str(model or ""),
         "status": int(status or 0),
         "account": str(account or ""),
@@ -728,10 +759,13 @@ def render_xlsx(data: dict, lang: str = "zh") -> bytes:
     return buf.getvalue()
 
 
-def _filename(fmt: str, days: int, hours: int, filtered: bool, now: float) -> str:
+def _filename(fmt: str, days: int, hours: int, filtered: bool, now: float,
+              start: str = "", end: str = "") -> str:
     stamp = _local_dt(now).strftime("%Y%m%d-%H%M")
     if hours:
         scope = "%dh" % hours
+    elif start and end:
+        scope = "range-%s_%s" % (start, end)
     elif days == 0:
         scope = "all"
     else:
@@ -744,7 +778,8 @@ def _filename(fmt: str, days: int, hours: int, filtered: bool, now: float) -> st
 def build_export(days: int = 7, hours: int = 0, model: str = "", status: int = 0,
                  account: str = "", switch_log: list | None = None,
                  lang: str = "zh", fmt: str = "xlsx",
-                 now: float | None = None) -> dict:
+                 now: float | None = None,
+                 start: str | None = None, end: str | None = None) -> dict:
     """生成导出文件，返回含 ``data``（bytes）、文件名与统计信息的字典。"""
     fmt = str(fmt or "xlsx").strip().lower()
     if fmt not in ("csv", "xlsx"):
@@ -752,7 +787,7 @@ def build_export(days: int = 7, hours: int = 0, model: str = "", status: int = 0
     lang = _lang(lang)
     data = collect_export(days=days, hours=hours, model=model, status=status,
                           account=account, switch_log=switch_log, now=now,
-                          with_usage=(fmt == "xlsx"))
+                          with_usage=(fmt == "xlsx"), start=start, end=end)
     if fmt == "csv":
         payload = render_csv(data, lang)
         ctype = "text/csv; charset=utf-8"
@@ -764,7 +799,8 @@ def build_export(days: int = 7, hours: int = 0, model: str = "", status: int = 0
         "lang": lang,
         "format": fmt,
         "content_type": ctype,
-        "filename": _filename(fmt, data["days"], data["hours"], filtered, data["exported_at"]),
+        "filename": _filename(fmt, data["days"], data["hours"], filtered, data["exported_at"],
+                              data.get("start") or "", data.get("end") or ""),
         "data": payload,
         "size": len(payload),
     })
