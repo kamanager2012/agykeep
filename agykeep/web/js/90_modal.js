@@ -4,6 +4,7 @@ function showModal(html) {
     '<div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>';
 }
 function closeModal() {
+  if (typeof PRICING !== 'undefined') PRICING.modalOpen = false;
   if (typeof CONV_STATE !== 'undefined') CONV_STATE = null;
   $('#modal-root').innerHTML = '';
 }

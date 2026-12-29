@@ -7,6 +7,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from . import conversations as mod_conversations
+from . import pricing as mod_pricing
 from . import quota as mod_quota
 from . import state as mod_state
 from . import update as mod_update
@@ -177,8 +178,10 @@ def _load_agy_conv_requests(path: str):
         dst = os.stat(path)
     except OSError:
         pass
+    # 把定价文件签名也放进缓存键：改价后历史请求日志重新解析并自动补价。
     sig = (tst.st_mtime_ns, tst.st_size,
-           (dst.st_mtime_ns, dst.st_size) if dst else None)
+           (dst.st_mtime_ns, dst.st_size) if dst else None,
+           mod_pricing.signature())
     with mod_state._REQ_LOCK:
         cached = mod_state._REQ_FILE_CACHE.get(path)
     if cached and cached[0] == sig:

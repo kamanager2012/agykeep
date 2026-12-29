@@ -322,6 +322,16 @@ class FrontendContractTest(unittest.TestCase):
         self.assert_contains("class=\"hm-grid\"")
         self.assert_contains("heatDayClick")
 
+    def test_custom_pricing_modal_and_endpoints(self):
+        # v1.7.4：用量页自定义定价入口、models.dev 导入与 /api/pricing 接口
+        self.assert_contains("function openPricingModal()")
+        self.assert_contains("onclick=\"openPricingModal()\"")
+        self.assert_contains("function pricingFetchCatalog()")
+        self.assert_contains("action: 'catalog'")
+        self.assert_contains("action: 'save'")
+        self.assert_contains("/api/pricing")
+        self.assert_contains("mod_pricing.pricing_action(payload)")
+
     def test_usage_hour_distribution_uses_bar_chart(self):
         # 24 小时分布用柱高表示用量，不再用颜色深浅。
         self.assert_contains('class="hourbars"')

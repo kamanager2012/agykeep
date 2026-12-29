@@ -22,6 +22,7 @@ from . import netcheck as mod_netcheck
 from . import notify as mod_notify
 from . import oauth as mod_oauth
 from . import preflight as mod_preflight
+from . import pricing as mod_pricing
 from . import profiles as mod_profiles
 from . import quota as mod_quota
 from . import quota_stats as mod_quota_stats
@@ -396,6 +397,8 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     "daemon": mod_conversations.agy_daemon_status_cached(),
                     "accounts": len(store["accounts"]),
                 })
+            elif path.path == "/api/pricing":
+                self._json(mod_pricing.pricing_payload())
             elif path.path == "/api/extensions":
                 self._json(mod_extensions.extensions_payload())
             elif path.path == "/api/account/token":
@@ -1047,6 +1050,20 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     id=str(payload.get("id") or "")[:32],
                     name=str(payload.get("name") or "")[:80])
                 self._json(dict({"ok": True}, **result))
+            elif path == "/api/pricing":
+                payload = self._body()
+                try:
+                    result = mod_pricing.pricing_action(payload)
+                except mod_pricing.PricingFetchError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 502)
+                except mod_pricing.PricingError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+                action = str(payload.get("action") or "")
+                mod_conversations.audit_log(
+                    "pricing_" + action,
+                    count=result.get("count", ""),
+                    source=str(payload.get("source") or "")[:32])
+                self._json(result)
             elif path == "/api/settings":
                 payload = self._body()
                 updates = {}

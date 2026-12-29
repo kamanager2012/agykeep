@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.4（自定义定价与 models.dev 公开价目导入，改价后历史自动补算）
+
+- **自定义定价覆盖**：用量统计页右上新增「定价」按钮与弹窗，可维护模型 ID / 前缀的每百万 Token 单价（输入 / 输出 / 缓存读 / 缓存写，USD）；保存在本机 `<配置目录>/pricing.json`（`0600`，原子写入）。输入 / 输出必填，缓存读 / 写留空按 0 计，价格范围 0–10000，最多 500 条，重复模型（含仅 `.` `_` `-` 写法不同）会拒绝保存。弹窗同时展示只读的内置价目表与当前生效版本。
+- **匹配顺序与归一化**：自定义价目优先于内置 `MODEL_PRICES`：精确模型 ID → 逐级去掉 `-high` / `-xhigh` / `-medium` / `-low` / `-tiered` / `-orchestrator` 等后缀 → 最长前缀匹配（按 `-` 边界，不会误中 `gpt-50`）；`.` / `_` / `-` 视为等价分隔符（`claude-opus-5.5` 能匹配 `claude-opus-5-5`）。未命中时继续走内置关键字表，最后回退默认 gemini 档（1.5 / 9 / 0.15）。
+- **models.dev 导入**：弹窗「从 models.dev 导入」只由用户点击「获取」触发，拉取固定的公开 JSON（`https://models.dev/api.json`，15 秒超时、20 MB 上限、支持 gzip），只保留 Google / Anthropic / OpenAI 三家官方价目并校验数值，不发送任何本机数据或凭据。拉取后可按模型 / 供应商筛选、勾选导入，自动标记并预选当前用量中匹配的模型（已有的自定义价目默认不重复勾选）；导入合并到自定义价目，同归一化模型覆盖原价。网络失败 / 格式异常 / 无有效价目会给出可读错误并保留手动编辑。
+- **改价后历史自动补算**：用量聚合缓存与请求日志文件缓存都带价目签名，保存 / 清除自定义定价会清空内存聚合；外部直接编辑 `pricing.json` 也会在下一次读取时自动按新价重算用量、热力图、请求日志与导出。`price_version` 在内置价目时为 `MODEL_PRICE_VERSION`，有自定义价目时变为 `custom-YYYYMMDD-HHMMSS`（导出总览同步显示）。缓存写单价仅作记录（agy 不记录缓存写入）；`quota_week_value` 的订阅折算仍用静态参考版本。
+- **接口与安全**：新增 `GET /api/pricing`、`POST /api/pricing`（`save` / `clear` / `catalog`），沿用回环监听、会话令牌与 Host / Origin / CSRF 校验；写 / 清除 / 拉取目录分别记审计日志 `pricing_save` / `pricing_clear` / `pricing_catalog`（只记条数与来源，不记价格明细）；`pricing.json` 损坏时运行期回退内置价目并在弹窗提示，重新保存即可修复。
+- **测试与文档**：新增 `tests/test_pricing.py`（17 项：内置 / 回退、精确 / 后缀 / 前缀 / 分隔符归一化、保存校验与 `0600` 权限、损坏文件回退与覆盖恢复、外部编辑价目、用量 / 24h / 事件 / 请求日志 / 导出改价补算、models.dev 解析 / 拉取 / gzip / 超限、`/api/pricing` 鉴权 / 保存校验 / 清空 / 目录成功与 502 失败）；前端契约测试补充定价入口断言；全量 `499` 项测试通过。
+
 ### 1.7.3（全年用量热力图：53 周 × 7 天，点选单日详情与 Shift 区间筛选）
 
 - **全年热力图常驻用量概览**：替换旧版 13 周只读点阵，固定展示近 365 天（53 周 × 7 天）按日用量格子，含月份标签、今日标记、5 级色阶与悬停提示（日期 / Token / 生成次数 / 成本 / 缓存命中率），顶部汇总活跃天数、总 Token、生成次数与估算成本；窄屏横向滚动。新增 `GET /api/usage/heatmap`（回环 + 会话令牌校验），结果复用 token 账本缓存并补齐无记录的日期为空格。

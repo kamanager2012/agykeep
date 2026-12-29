@@ -15,6 +15,11 @@ const USAGE = {
   heat: null, heatLoading: false, heatError: '', heatSeq: 0,
   heatAnchor: '', dayDate: '', dayDetail: null, dayLoading: false, dayError: '', daySeq: 0,
 };
+const PRICING = {
+  data: null, error: '', tab: 'custom', draft: [], loading: false, saving: false, seq: 0,
+  modalOpen: false,
+  catalog: null, catalogLoading: false, catalogError: '', catalogFilter: '', catalogSel: {},
+};
 let USAGE_TAB = 'overview';
 function setUsageTab(t) {
   USAGE_TAB = (t === 'detail') ? 'detail' : 'overview';
@@ -154,11 +159,17 @@ async function loadUsage(opts) {
   if (!USAGE.heat && !USAGE.heatLoading) loadUsageHeat();
 }
 function refreshUsage() {
+  USAGE.daySeq++;
+  USAGE.dayDate = '';
+  USAGE.dayDetail = null;
+  USAGE.dayLoading = false;
+  USAGE.dayError = '';
   loadUsage({ reloadHeat: true });
 }
 function renderUsage() {
   const d = USAGE.data;
   if (!d) return;
+  const customPriceCount = Number(d.custom_price_count || 0);
   const ev = d.events || {};
   const t = d.totals || {};
   const tk = d.tokens || {};
@@ -390,10 +401,17 @@ function renderUsage() {
   $('#page-usage').innerHTML =
     '<div class="am-dash-head">' +
       '<div><h1 class="am-page-title">用量统计</h1>' +
-      '<div class="am-page-sub">来自 agy 会话库 gen_metadata · 成本按公开 API 单价估算，订阅账号实际不按 token 计费</div></div>' +
+      '<div class="am-page-sub">' + (customPriceCount
+        ? L('来自 agy 会话库 gen_metadata · 成本按自定义定价估算（' + customPriceCount + ' 条覆盖），不是官方账单',
+            'From agy conversation gen_metadata · costs use custom pricing (' + customPriceCount + ' overrides), not an official bill')
+        : L('来自 agy 会话库 gen_metadata · 成本按公开 API 单价估算，订阅账号实际不按 token 计费',
+            'From agy conversation gen_metadata · costs are estimated at public API prices; subscription usage is not billed per token')) +
+      '</div></div>' +
       '<div class="am-head-actions"><span class="seg">' + rangeSeg + '</span>' +
       (rangeActive ? '<span class="hm-active">' + L('筛选 ', 'Filter ') + esc(USAGE.start) + ' ~ ' + esc(USAGE.end) +
         '<button onclick="clearUsageRange()">' + L('清除', 'Clear') + '</button></span>' : '') +
+      '<button class="am-btn-ghost" onclick="openPricingModal()">' +
+        L('定价', 'Pricing') + (customPriceCount ? ' · ' + customPriceCount : '') + '</button>' +
       '<button class="am-btn-ghost" onclick="openUsageExport(\'usage\')">' + L('导出', 'Export') + '</button>' +
       '<button class="am-btn-primary" onclick="refreshUsage()">刷新</button></div>' +
     '</div>' +
@@ -538,8 +556,8 @@ function openUsageExport(source) {
     opt('uxScope', 'all', curAll, L('全部历史', 'All history'),
       L('忽略时间、模型、状态码与账号筛选', 'Ignore time, model, status, and account filters')) +
     '<div class="notice" style="margin-top:12px">' +
-      L('导出只在本机生成并直接下载，不含登录凭据、提示词或对话正文；成本为按公开单价估算，不是官方账单。',
-        'Generated locally and downloaded directly; no credentials, prompts, or conversation content; costs are estimates from public prices, not an official bill.') +
+      L('导出只在本机生成并直接下载，不含登录凭据、提示词或对话正文；成本按价目表（内置或自定义）估算，不是官方账单。',
+        'Generated locally and downloaded directly; no credentials, prompts, or conversation content; costs use the built-in or custom price table and are not an official bill.') +
     '</div>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">' +
       '<button class="am-btn-ghost" onclick="closeModal()">' + L('取消', 'Cancel') + '</button>' +
@@ -817,5 +835,500 @@ function heatCardHtml() {
   return '<div class="card" id="usageHeatCard" style="margin-top:14px">' +
     '<h2>' + title + ' <span class="sub">' + esc(statLine) + '</span></h2>' +
     body + legend + detail + '</div>';
+}
+
+/* ---- 自定义定价与 models.dev 导入（v1.7.4） ---- */
+function pricingFmt(v) {
+  const n = Number(v);
+  if (!isFinite(n) || n === 0) return '0';
+  if (Math.abs(n) >= 100) return String(Math.round(n * 100) / 100);
+  return String(Number(n.toFixed(6)));
+}
+function pricingStr(v) {
+  return (v === null || v === undefined) ? '' : String(v);
+}
+function pricingDraftFromData(d) {
+  return (d.prices || []).map(function (p) {
+    return {
+      model: p.model || '',
+      input: pricingFmt(p.input),
+      output: pricingFmt(p.output),
+      cache_read: pricingFmt(p.cache_read),
+      cache_write: pricingFmt(p.cache_write),
+      provider: p.provider || '',
+      label: p.label || '',
+    };
+  });
+}
+function pricingNormModel(id) {
+  const suffixes = ['xhigh', 'high', 'medium', 'low', 'tiered', 'orchestrator', 'thinking', 'trial', 'a'];
+  let cur = String(id || '').trim().toLowerCase();
+  while (cur.indexOf('-') > 0) {
+    const p = cur.lastIndexOf('-');
+    const tail = cur.slice(p + 1);
+    if (suffixes.indexOf(tail) >= 0) cur = cur.slice(0, p);
+    else break;
+  }
+  return cur.replace(/\./g, '-').replace(/_/g, '-');
+}
+function pricingUsedModels() {
+  const used = [];
+  const seen = {};
+  function add(name) {
+    const low = String(name || '').trim().toLowerCase();
+    if (!low || seen[low]) return;
+    seen[low] = 1;
+    used.push(low);
+  }
+  const d = USAGE.data || {};
+  ((d.tokens && d.tokens.models) || []).forEach(function (m) { add(m.model); });
+  (((d.events || {}).rows) || []).forEach(function (r) { add(r.model); });
+  return used;
+}
+function pricingCatalogMatch(m, used) {
+  if (!used || !used.length) return false;
+  const low = String(m.model || '').trim().toLowerCase();
+  const norm = pricingNormModel(m.model);
+  for (let i = 0; i < used.length; i++) {
+    if (used[i] === low || pricingNormModel(used[i]) === norm) return true;
+  }
+  return false;
+}
+function openPricingModal() {
+  PRICING.data = null;
+  PRICING.error = '';
+  PRICING.tab = 'custom';
+  PRICING.draft = [];
+  PRICING.loading = true;
+  PRICING.saving = false;
+  PRICING.catalog = null;
+  PRICING.catalogLoading = false;
+  PRICING.catalogError = '';
+  PRICING.catalogFilter = '';
+  PRICING.catalogSel = {};
+  PRICING.modalOpen = true;
+  const seq = ++PRICING.seq;
+  showModal('<button class="close" onclick="closeModal()">✕</button>' +
+    '<h3>' + L('自定义定价', 'Custom pricing') + '</h3>' +
+    '<div class="empty">' + L('正在读取定价配置…', 'Loading pricing…') + '</div>');
+  api('/api/pricing').then(function (d) {
+    if (seq !== PRICING.seq || !PRICING.modalOpen) return;
+    PRICING.loading = false;
+    PRICING.data = d;
+    PRICING.draft = pricingDraftFromData(d);
+    PRICING.error = d.error || '';
+    pricingRender();
+  }).catch(function (e) {
+    if (seq !== PRICING.seq || !PRICING.modalOpen) return;
+    PRICING.loading = false;
+    showModal('<button class="close" onclick="closeModal()">✕</button>' +
+      '<h3>' + L('自定义定价', 'Custom pricing') + '</h3>' +
+      '<div class="pr-error">' + L('加载定价配置失败：', 'Failed to load pricing: ') + esc(e.message || e) + '</div>' +
+      '<div class="pr-actions"><button class="am-btn-ghost" onclick="openPricingModal()">' +
+      L('重试', 'Retry') + '</button></div>');
+  });
+}
+function pricingRender() {
+  const d = PRICING.data;
+  if (!d) return;
+  const tabs = [
+    ['custom', L('自定义价目', 'Custom prices')],
+    ['catalog', L('从 models.dev 导入', 'Import from models.dev')],
+    ['builtin', L('内置价目', 'Built-in table')],
+  ].map(function (p) {
+    return '<button class="seg-btn' + (PRICING.tab === p[0] ? ' on' : '') +
+      '" onclick="pricingSetTab(\'' + p[0] + '\')">' + p[1] + '</button>';
+  }).join('');
+  let body = '';
+  if (PRICING.tab === 'catalog') body = pricingCatalogHtml();
+  else if (PRICING.tab === 'builtin') body = pricingBuiltinHtml();
+  else body = pricingCustomHtml();
+  showModal(
+    '<button class="close" onclick="closeModal()">✕</button>' +
+    '<h3>' + L('自定义定价', 'Custom pricing') + '</h3>' +
+    '<div class="pr-sub">' + L(
+      '覆盖用量统计 / 请求日志 / 热力图 / 导出中的成本估算 · 只保存在本机 pricing.json · 改价后历史记录自动重算',
+      'Overrides cost estimates in Usage / Request Logs / heatmap / exports · stored locally in pricing.json · history recalculates after price changes') +
+    '</div>' +
+    '<div class="seg pr-tabs">' + tabs + '</div>' +
+    (PRICING.error ? '<div class="pr-error">' + esc(PRICING.error) + '</div>' : '') +
+    body);
+}
+function pricingSetTab(tab) {
+  if (PRICING.tab === 'custom') pricingSyncDraft();
+  PRICING.tab = (tab === 'catalog' || tab === 'builtin') ? tab : 'custom';
+  PRICING.error = '';
+  pricingRender();
+}
+function pricingSyncDraft() {
+  const rows = document.querySelectorAll('#pricingRows .pr-row');
+  if (!rows.length && !PRICING.draft.length) return;
+  if (!document.getElementById('pricingRows')) return;
+  const next = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const base = PRICING.draft[i] || {};
+    const val = f => {
+      const el = row.querySelector('[data-f="' + f + '"]');
+      return el ? el.value : '';
+    };
+    next.push({
+      model: val('model'),
+      input: val('input'),
+      output: val('output'),
+      cache_read: val('cache_read'),
+      cache_write: val('cache_write'),
+      provider: base.provider || row.getAttribute('data-provider') || '',
+      label: base.label || row.getAttribute('data-label') || '',
+    });
+  }
+  PRICING.draft = next;
+}
+function pricingCustomHtml() {
+  const d = PRICING.data;
+  const draft = PRICING.draft;
+  const rowsHtml = draft.map(function (r, i) {
+    const field = (f, extra) => '<input data-f="' + f + '" ' + extra + ' value="' + esc(pricingStr(r[f])) + '">';
+    return '<div class="pr-row" data-provider="' + esc(r.provider || '') + '" data-label="' + esc(r.label || '') + '">' +
+      field('model', 'placeholder="' + L('模型 ID 或前缀', 'model id or prefix') + '" spellcheck="false" autocomplete="off"') +
+      ['input', 'output', 'cache_read', 'cache_write'].map(function (f) {
+        return field(f, 'type="number" min="0" step="0.000001" placeholder="0"');
+      }).join('') +
+      '<button type="button" class="pr-del" title="' + L('删除', 'Remove') + '" onclick="pricingDelRow(' + i + ')">✕</button>' +
+      '</div>';
+  }).join('');
+  const head = '<div class="pr-head">' +
+    '<span>' + L('模型 ID / 前缀', 'Model ID / prefix') + '</span>' +
+    '<span>' + L('输入 $', 'Input $') + '</span>' +
+    '<span>' + L('输出 $', 'Output $') + '</span>' +
+    '<span>' + L('缓存读 $', 'Cache read $') + '</span>' +
+    '<span>' + L('缓存写 $', 'Cache write $') + '</span>' +
+    '<span></span></div>';
+  const status = '<div class="pr-status"><b>' + (d.effective === 'custom'
+      ? L('生效中：' + d.count + ' 条自定义价目', d.count + ' custom price(s) active')
+      : L('生效中：内置价目表', 'Using the built-in price table')) + '</b>' +
+    ' <span class="mono">' + esc(d.price_version || '') + '</span></div>';
+  const note = '<div class="pr-note">' + L(
+    '价格单位：USD / 百万 Token；缓存读 / 写留空按 0 计，输入和输出必填。匹配顺序：精确模型 ID → 去掉 -high / -tiered / -orchestrator 等后缀 → 最长前缀；点号 / 下划线 / 连字符视为等价。',
+    'Prices are USD per 1M tokens; blank cache read / write = 0; input and output are required. Match order: exact model ID → strip -high / -tiered / -orchestrator suffixes → longest prefix; dots / underscores / dashes are equivalent.') +
+    '</div>';
+  const empty = draft.length ? '' : '<div class="pr-empty">' +
+    L('还没有自定义价目，当前使用内置价目表。', 'No custom prices yet; using the built-in price table.') + '</div>';
+  return status + note + head + '<div class="pr-rows" id="pricingRows">' + rowsHtml + '</div>' + empty +
+    '<div class="pr-meta">' + L('配置文件：', 'Config file: ') +
+      '<span class="mono">' + esc(d.path || '') + '</span></div>' +
+    '<div class="pr-actions">' +
+      (d.count ? '<button class="am-btn-ghost pr-left" onclick="pricingClear()">' +
+        L('清除全部自定义', 'Clear all custom') + '</button>' : '') +
+      '<button class="am-btn-ghost" onclick="pricingAddRow()">' + L('添加一行', 'Add row') + '</button>' +
+      '<button class="am-btn-ghost" onclick="closeModal()">' + L('关闭', 'Close') + '</button>' +
+      '<button class="am-btn-primary" onclick="pricingSave()"' + (PRICING.saving ? ' disabled' : '') + '>' +
+        (PRICING.saving ? L('正在保存…', 'Saving…') : L('保存', 'Save')) + '</button>' +
+    '</div>';
+}
+function pricingAddRow() {
+  pricingSyncDraft();
+  PRICING.draft.push({ model: '', input: '', output: '', cache_read: '', cache_write: '',
+                       provider: '', label: '' });
+  PRICING.error = '';
+  pricingRender();
+  const inputs = document.querySelectorAll('#pricingRows [data-f="model"]');
+  if (inputs.length) inputs[inputs.length - 1].focus();
+}
+function pricingDelRow(idx) {
+  pricingSyncDraft();
+  PRICING.draft.splice(idx, 1);
+  PRICING.error = '';
+  pricingRender();
+}
+function pricingParseNum(raw, required) {
+  const s = pricingStr(raw).trim();
+  if (s === '') return required ? null : 0;
+  const n = Number(s);
+  if (!isFinite(n) || n < 0 || n > 10000) return null;
+  return n;
+}
+function pricingCollect() {
+  pricingSyncDraft();
+  const prices = [];
+  const seen = {};
+  for (let i = 0; i < PRICING.draft.length; i++) {
+    const r = PRICING.draft[i];
+    const model = pricingStr(r.model).trim();
+    const rawVals = ['input', 'output', 'cache_read', 'cache_write'].map(function (f) {
+      return pricingStr(r[f]).trim();
+    });
+    if (!model && rawVals.every(function (v) { return v === ''; })) continue;
+    if (!model) return { error: L('第 ' + (i + 1) + ' 行：缺少模型 ID / 前缀', 'Row ' + (i + 1) + ': model ID / prefix required') };
+    if (/\s/.test(model) || !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/.test(model)) {
+      return { error: L('第 ' + (i + 1) + ' 行：模型名只能包含字母、数字及 . _ : / @ + -（不能有空格）',
+        'Row ' + (i + 1) + ': model may only contain letters, digits and . _ : / @ + - (no spaces)') };
+    }
+    const input = pricingParseNum(r.input, true), output = pricingParseNum(r.output, true);
+    const cacheRead = pricingParseNum(r.cache_read, false), cacheWrite = pricingParseNum(r.cache_write, false);
+    if (input === null || output === null || cacheRead === null || cacheWrite === null) {
+      return { error: L('第 ' + (i + 1) + ' 行：请输入 0–10000 之间的数字（输入 / 输出必填）',
+        'Row ' + (i + 1) + ': enter numbers between 0 and 10000 (input / output required)') };
+    }
+    const key = model.toLowerCase();
+    if (seen[key]) return { error: L('第 ' + (i + 1) + ' 行：模型重复', 'Row ' + (i + 1) + ': duplicate model') };
+    seen[key] = 1;
+    prices.push({
+      model: model, input: input, output: output,
+      cache_read: cacheRead, cache_write: cacheWrite,
+      provider: r.provider || '', label: r.label || '',
+    });
+  }
+  return { prices: prices };
+}
+async function pricingSave(source) {
+  if (PRICING.saving) return;
+  const col = pricingCollect();
+  if (col.error) {
+    PRICING.error = col.error;
+    pricingRender();
+    return;
+  }
+  const src = source === 'models.dev' ? 'models.dev' : 'manual';
+  const seq = PRICING.seq;
+  PRICING.saving = true;
+  PRICING.error = '';
+  pricingRender();
+  try {
+    const r = await postJSON('/api/pricing', { action: 'save', prices: col.prices, source: src });
+    PRICING.saving = false;
+    PRICING.error = '';
+    PRICING.data = r;
+    PRICING.draft = pricingDraftFromData(r);
+    PRICING.tab = 'custom';
+    if (seq === PRICING.seq && PRICING.modalOpen) pricingRender();
+    toast(L('已保存自定义定价（' + r.count + ' 条）', 'Saved custom pricing (' + r.count + ' entries)'));
+    pricingAfterChange();
+  } catch (e) {
+    PRICING.saving = false;
+    PRICING.error = e.message || String(e);
+    if (seq === PRICING.seq && PRICING.modalOpen) pricingRender();
+  }
+}
+async function pricingClear() {
+  const msg = L('清除全部自定义定价并恢复内置价目表？\n历史记录会按内置价重算。',
+    'Clear all custom pricing and restore the built-in price table?\nHistory will be recalculated with built-in prices.');
+  if (!confirm(msg)) return;
+  const seq = PRICING.seq;
+  try {
+    const r = await postJSON('/api/pricing', { action: 'clear' });
+    PRICING.data = r;
+    PRICING.draft = [];
+    PRICING.error = '';
+    if (seq === PRICING.seq && PRICING.modalOpen) pricingRender();
+    toast(L('已清除自定义定价，恢复内置价目表', 'Custom pricing cleared; built-in table restored'));
+    pricingAfterChange();
+  } catch (e) {
+    PRICING.error = e.message || String(e);
+    if (seq === PRICING.seq && PRICING.modalOpen) pricingRender();
+  }
+}
+function pricingAfterChange() {
+  if (typeof REQ !== 'undefined') {
+    REQ.data = null;
+    REQ.detail = null;
+  }
+  if ($('#page-usage') && USAGE.data) refreshUsage();
+}
+function pricingCatalogHtml() {
+  const intro = '<div class="pr-note">' + L(
+    '从公开价目目录 models.dev 拉取 Google / Anthropic / OpenAI 官方模型价格；只下载公开 JSON，不上传本机数据或凭据。',
+    'Fetch official Google / Anthropic / OpenAI model prices from the public models.dev catalog; only the public JSON is downloaded, no local data or credentials are uploaded.') + '</div>';
+  if (PRICING.catalogLoading) {
+    return intro + '<div class="empty">' + L('正在从 models.dev 获取公开价目…', 'Fetching public prices from models.dev…') + '</div>';
+  }
+  if (!PRICING.catalog) {
+    return intro + (PRICING.catalogError
+      ? '<div class="pr-error">' + esc(PRICING.catalogError) + '</div>' : '') +
+      '<div class="pr-actions"><button class="am-btn-primary" onclick="pricingFetchCatalog()">' +
+      L('获取 models.dev 目录', 'Fetch models.dev catalog') + '</button></div>';
+  }
+  const cat = PRICING.catalog;
+  const used = pricingUsedModels();
+  const existing = {};
+  PRICING.draft.forEach(function (r) { existing[pricingNormModel(r.model)] = 1; });
+  const filter = String(PRICING.catalogFilter || '').trim().toLowerCase();
+  const providerOrder = { google: 0, anthropic: 1, openai: 2 };
+  const sortedModels = (cat.models || []).slice().sort(function (a, b) {
+    const ao = providerOrder[a.provider] === undefined ? 9 : providerOrder[a.provider];
+    const bo = providerOrder[b.provider] === undefined ? 9 : providerOrder[b.provider];
+    const ah = pricingCatalogMatch(a, used) || !!existing[pricingNormModel(a.model)];
+    const bh = pricingCatalogMatch(b, used) || !!existing[pricingNormModel(b.model)];
+    if (ah !== bh) return ah ? -1 : 1;
+    if (ao !== bo) return ao - bo;
+    return String(a.model).localeCompare(String(b.model));
+  });
+  const rows = sortedModels.map(function (m) {
+    const key = m.provider + ':' + m.model;
+    const checked = !!PRICING.catalogSel[key];
+    const usedHit = pricingCatalogMatch(m, used);
+    const customHit = !!existing[pricingNormModel(m.model)];
+    const search = (m.model + ' ' + m.provider + ' ' + (m.provider_name || '') + ' ' + (m.name || '')).toLowerCase();
+    const hidden = filter && search.indexOf(filter) < 0;
+    return '<label class="pr-cat-row" data-key="' + esc(key) + '" data-search="' + esc(search) + '"' + (hidden ? ' hidden' : '') + '>' +
+      '<input type="checkbox"' + (checked ? ' checked' : '') +
+        ' onchange="pricingCatToggle(' + jsArg(key) + ', this.checked)">' +
+      '<span class="pr-cat-main"><b>' + esc(m.model) +
+        (usedHit ? '<span class="pr-used">' + L('当前用量', 'in use') + '</span>' : '') +
+        (customHit ? '<span class="pr-used">' + L('已有自定义', 'custom') + '</span>' : '') +
+      '</b><small>' + esc(m.provider_name || m.provider) + ' · ' + esc(m.name || '') + '</small></span>' +
+      '<span class="pr-cat-price">' + L('入', 'in') + ' $' + pricingFmt(m.input) + ' · ' +
+        L('出', 'out') + ' $' + pricingFmt(m.output) + '<br>' +
+        L('缓读', 'cr') + ' $' + pricingFmt(m.cache_read) + ' · ' +
+        L('缓写', 'cw') + ' $' + pricingFmt(m.cache_write) + '</span></label>';
+  }).join('');
+  const selectedCount = (cat.models || []).filter(function (m) {
+    return !!PRICING.catalogSel[m.provider + ':' + m.model];
+  }).length;
+  const fetchedText = cat.fetched_at ? new Date(cat.fetched_at * 1000).toLocaleString() : '';
+  return intro +
+    '<div class="pr-cat-bar"><span class="pr-cat-count">' +
+      L('目录 ' + (cat.count || 0) + ' 个模型 · 获取时间 ' + fetchedText,
+        (cat.count || 0) + ' models · fetched ' + fetchedText) +
+      (cat.skipped ? L(' · 跳过 ' + cat.skipped + ' 条无价格记录', ' · skipped ' + cat.skipped + ' without prices') : '') +
+    '</span><span class="pr-grow"></span>' +
+      '<button class="am-btn-ghost pr-mini" onclick="pricingFetchCatalog()">' + L('重新获取', 'Refresh') + '</button></div>' +
+    (PRICING.catalogError ? '<div class="pr-error">' + esc(PRICING.catalogError) + '</div>' : '') +
+    '<input id="pricingCatFilter" class="pr-filter" value="' + esc(PRICING.catalogFilter || '') +
+      '" placeholder="' + L('筛选模型 / 供应商…', 'Filter by model / provider…') +
+      '" oninput="pricingCatalogFilter(this.value)">' +
+    '<div class="pr-cat-tools"><button class="am-btn-ghost pr-mini" onclick="pricingCatSelectVisible(true)">' +
+      L('全选筛选结果', 'Select visible') + '</button>' +
+      '<button class="am-btn-ghost pr-mini" onclick="pricingCatSelectVisible(false)">' +
+      L('取消选择', 'Clear selection') + '</button>' +
+      '<span class="pr-grow"></span><span class="pr-cat-count" id="pricingCatSelCount">' +
+      L('已选 ' + selectedCount + ' 个', selectedCount + ' selected') + '</span></div>' +
+    (rows ? '<div class="pr-cat-list" id="pricingCatList">' + rows + '</div>'
+          : '<div class="empty">' + L('没有可用模型价目', 'No models available') + '</div>') +
+    '<div class="pr-actions"><button class="am-btn-ghost" onclick="pricingSetTab(\'custom\')">' +
+      L('返回自定义价目', 'Back to custom prices') + '</button>' +
+      '<button class="am-btn-primary" id="pricingCatImportBtn" onclick="pricingImportCatalog()">' +
+      L('导入所选（' + selectedCount + '）', 'Import selected (' + selectedCount + ')') + '</button></div>';
+}
+function pricingBuiltinHtml() {
+  const d = PRICING.data;
+  const rows = (d.builtin || []).map(function (r) {
+    return '<tr><td class="mono">' + esc(r.key) + '</td>' +
+      '<td class="num">$' + esc(pricingFmt(r.input)) + '</td>' +
+      '<td class="num">$' + esc(pricingFmt(r.output)) + '</td>' +
+      '<td class="num">$' + esc(pricingFmt(r.cache_read)) + '</td>' +
+      '<td class="num">$' + esc(pricingFmt(r.cache_write)) + '</td></tr>';
+  }).join('');
+  return '<div class="pr-note">' + L(
+    '内置价目表（' + d.builtin_version + '）只读；自定义价目优先于它。未命中任何规则时按默认 gemini 档（' +
+      pricingFmt(d.fallback.input) + ' / ' + pricingFmt(d.fallback.output) + ' / ' +
+      pricingFmt(d.fallback.cache_read) + '）估算；agy 不记录缓存写入，缓存写单价目前不参与成本计算。',
+    'Built-in table (' + d.builtin_version + ') is read-only; custom prices take precedence. Unmatched models use the default Gemini tier (' +
+      pricingFmt(d.fallback.input) + ' / ' + pricingFmt(d.fallback.output) + ' / ' +
+      pricingFmt(d.fallback.cache_read) + '); agy does not record cache writes, so cache-write prices are informational.') +
+    '</div>' +
+    '<div class="pr-cat-list"><table class="pr-kv"><thead><tr>' +
+      '<th>' + L('匹配关键字', 'Keyword') + '</th><th class="num">' + L('输入 $', 'Input $') + '</th>' +
+      '<th class="num">' + L('输出 $', 'Output $') + '</th><th class="num">' + L('缓存读 $', 'Cache read $') + '</th>' +
+      '<th class="num">' + L('缓存写 $', 'Cache write $') + '</th></tr></thead><tbody>' + rows +
+    '</tbody></table></div>' +
+    '<div class="pr-actions"><button class="am-btn-ghost" onclick="closeModal()">' + L('关闭', 'Close') + '</button></div>';
+}
+async function pricingFetchCatalog() {
+  if (PRICING.catalogLoading) return;
+  const seq = PRICING.seq;
+  PRICING.catalogLoading = true;
+  PRICING.catalogError = '';
+  PRICING.error = '';
+  pricingRender();
+  try {
+    const res = await postJSON('/api/pricing', { action: 'catalog' });
+    if (seq !== PRICING.seq || !PRICING.modalOpen) return;
+    PRICING.catalog = res;
+    PRICING.catalogLoading = false;
+    const used = pricingUsedModels();
+    const existing = {};
+    PRICING.draft.forEach(function (r) { existing[pricingNormModel(r.model)] = 1; });
+    PRICING.catalogSel = {};
+    (res.models || []).forEach(function (m) {
+      if (pricingCatalogMatch(m, used) && !existing[pricingNormModel(m.model)]) {
+        PRICING.catalogSel[m.provider + ':' + m.model] = true;
+      }
+    });
+    pricingRender();
+  } catch (e) {
+    if (seq !== PRICING.seq || !PRICING.modalOpen) return;
+    PRICING.catalogLoading = false;
+    PRICING.catalogError = e.message || String(e);
+    pricingRender();
+  }
+}
+function pricingCatalogFilter(v) {
+  PRICING.catalogFilter = v;
+  const filter = String(v || '').trim().toLowerCase();
+  document.querySelectorAll('#pricingCatList .pr-cat-row').forEach(function (row) {
+    const search = row.getAttribute('data-search') || '';
+    row.hidden = !!filter && search.indexOf(filter) < 0;
+  });
+}
+function pricingCatToggle(key, checked) {
+  if (checked) PRICING.catalogSel[key] = true;
+  else delete PRICING.catalogSel[key];
+  pricingCatalogUpdateCount();
+}
+function pricingCatalogUpdateCount() {
+  const cat = PRICING.catalog;
+  if (!cat) return;
+  const n = (cat.models || []).filter(function (m) {
+    return !!PRICING.catalogSel[m.provider + ':' + m.model];
+  }).length;
+  const countEl = $('#pricingCatSelCount');
+  if (countEl) countEl.textContent = L('已选 ' + n + ' 个', n + ' selected');
+  const btn = $('#pricingCatImportBtn');
+  if (btn) btn.textContent = L('导入所选（' + n + '）', 'Import selected (' + n + ')');
+}
+function pricingCatSelectVisible(checked) {
+  document.querySelectorAll('#pricingCatList .pr-cat-row').forEach(function (row) {
+    if (row.hidden) return;
+    const cb = row.querySelector('input[type="checkbox"]');
+    if (cb) cb.checked = !!checked;
+    const key = row.getAttribute('data-key') || '';
+    if (key) {
+      if (checked) PRICING.catalogSel[key] = true;
+      else delete PRICING.catalogSel[key];
+    }
+  });
+  pricingCatalogUpdateCount();
+}
+function pricingImportCatalog() {
+  const cat = PRICING.catalog;
+  if (!cat) return;
+  const selected = (cat.models || []).filter(function (m) {
+    return !!PRICING.catalogSel[m.provider + ':' + m.model];
+  });
+  if (!selected.length) {
+    PRICING.error = L('请先勾选要导入的模型', 'Select at least one model to import');
+    pricingRender();
+    return;
+  }
+  const merged = PRICING.draft.map(function (r) { return Object.assign({}, r); });
+  selected.forEach(function (m) {
+    const norm = pricingNormModel(m.model);
+    const row = {
+      model: m.model,
+      input: pricingFmt(m.input),
+      output: pricingFmt(m.output),
+      cache_read: pricingFmt(m.cache_read),
+      cache_write: pricingFmt(m.cache_write),
+      provider: m.provider || '',
+      label: m.name || '',
+    };
+    const idx = merged.findIndex(function (r) { return pricingNormModel(r.model) === norm; });
+    if (idx >= 0) merged[idx] = row;
+    else merged.push(row);
+  });
+  PRICING.draft = merged;
+  PRICING.error = '';
+  pricingSave('models.dev');
 }
 

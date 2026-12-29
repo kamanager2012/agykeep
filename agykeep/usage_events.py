@@ -7,6 +7,7 @@ import urllib.parse
 from datetime import datetime, timedelta
 
 from . import conversations as mod_conversations
+from . import pricing as mod_pricing
 from . import quota as mod_quota
 from . import state as mod_state
 from . import usage_hours as mod_usage_hours
@@ -14,11 +15,10 @@ from . import usage_hours as mod_usage_hours
 
 
 def _model_price(model: str):
-    low = (model or "").lower()
-    for key, pin, pout, pcache in mod_state.MODEL_PRICES:
-        if key in low:
-            return pin, pout, pcache
-    return 1.5, 9.0, 0.15
+    # 自定义定价（pricing.json）优先，其次内置 MODEL_PRICES，最后默认 gemini 档；
+    # agy 不记录缓存写入，所以这里只取前三个单价，缓存写单价仅保留在价目里。
+    pin, pout, pcache, _pwrite = mod_pricing.model_price(model)
+    return pin, pout, pcache
 
 
 

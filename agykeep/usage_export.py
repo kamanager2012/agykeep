@@ -13,8 +13,8 @@ import time
 import zipfile
 from datetime import datetime
 
+from . import pricing as mod_pricing
 from . import request_log as mod_request_log
-from . import state as mod_state
 from . import usage_hours as mod_usage_hours
 
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -301,7 +301,7 @@ def collect_export(days: int = 7, hours: int = 0, model: str = "", status: int =
         "model_stats": model_stats,
         "skipped_files": int(meta.get("skipped_files") or 0),
         "exported_at": now,
-        "price_version": mod_state.MODEL_PRICE_VERSION,
+        "price_version": mod_pricing.price_version(),
     }
 
 

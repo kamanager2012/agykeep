@@ -38,11 +38,11 @@ function reqSyncText() {
       'The session log itself has no account field; switches made outside this tool cannot be attributed. This is an estimate, not a billing record.');
   REQ_NOTE = L(
     '数据来源：agy 会话日志（brain/<会话>/.system_generated/logs/transcript_full.jsonl）的 token 与时间，加上原生会话库的毫秒级首字 / 流式耗时——每个模型请求一行。' +
-      '缓存命中是会话日志里的 cache_read，新增输入不含缓存；缓存写入 agy 不记录（—）；成本按公开价目表折算，不是官方账单。' +
+      '缓存命中是会话日志里的 cache_read，新增输入不含缓存；缓存写入 agy 不记录（—）；成本按价目表（内置或自定义）折算，不是官方账单。' +
       '速度 / 首字 / 总耗时来自本地会话日志、不是代理实测，带 ≈；速度只估输出不少于 200 token、耗时不少于 1 秒的请求。' +
       '「账号」列是按本工具切号历史的时间区间估算，会话日志不含账号，外部切换无法归属。',
     'Source: tokens and timestamps from the agy session log (brain/<session>/.system_generated/logs/transcript_full.jsonl), plus millisecond first-token / streaming durations from the native conversation store — one row per model request. ' +
-      'Cache hit is cache_read from the session log; new input excludes cache. agy does not record cache writes (—). Costs are estimated from a public price table, not an official bill. ' +
+      'Cache hit is cache_read from the session log; new input excludes cache. agy does not record cache writes (—). Costs use the built-in or custom price table and are not an official bill. ' +
       'Speed / TTFT / duration come from the local session log, not a proxy, hence ≈; speed is only estimated for requests with at least 200 output tokens and at least 1 second of duration. ' +
       'The Account column is estimated from this tool\'s switch history; the session log has no account field and external switches cannot be attributed.');
 }

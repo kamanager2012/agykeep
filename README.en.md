@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 481](https://img.shields.io/badge/tests-481%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 499](https://img.shields.io/badge/tests-499%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -134,7 +134,15 @@ written back to the service.
 - **Refresh / re-login** — the official agy refreshes its own token; when login is required the UI
   tells you to run official `agy acp --login` instead of refreshing on your behalf.
 - **Usage ledger** — real token usage (input / output / cached / thoughts) parsed from the agy
-  conversation store (`gen_metadata`), costs estimated at public API prices.
+  conversation store (`gen_metadata`), costs estimated from the built-in price table.
+- **Custom pricing** — the Pricing button on the Usage page lets you maintain per-million-token
+  prices (input / output / cache read / cache write, USD) by model ID or prefix, stored locally in
+  `<config dir>/pricing.json` (`0600`); import official Google / Anthropic / OpenAI prices from the
+  public **models.dev** catalog with checkboxes (only the fixed public JSON is fetched on explicit
+  click; no local data or credentials are uploaded). Lookup prefers an exact model ID, then strips
+  `-high` / `-tiered` / `-orchestrator`-style suffixes to the base model, then the longest prefix;
+  `.` / `_` / `-` are equivalent. After a price change, historical costs in Usage, the heatmap,
+  Request Logs and exports are recalculated automatically.
 - **Request log** — a per-request ledger shaped like cc-switch's usage page: tabs for
   Request Logs / Providers / Models, columns for time / app / provider / model / cost / new input /
   output / cache hit / cache write / hit rate / speed / TTFT / duration / status code / account,
@@ -371,7 +379,7 @@ agykeep serve --open        # or just open a browser tab
 | Dashboard | Account health ring, quota family cards, best-account picks (Gemini / Claude / balanced), current-account quota, conversation resume |
 | Accounts | Groups / tags / filters, card or list view, `⋯` & clickable-header sorting, >12 auto-pagination, target picker (cli / desktop / ide / all) + pre-switch confirmation and result summary, details (GCP mode / settings.json preview / preflight) |
 | Request Logs | Per-request ledger (Request Logs / Providers / Models tabs): time / app / provider / model / cost / new input / output / cache hit / cache write / hit rate / speed / TTFT / duration / status code; filter by model, window and status, paginated, click a row for request details and a link back to the conversation, toggle columns; Export button for CSV / Excel (current filter or all history) |
-| Usage | Annual heatmap (53 weeks × 7 days; click a day for tokens / requests / cost / cache hit rate / hourly trend / models; Shift-select a range to filter), trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots; Export button for CSV (request log only) or Excel (Overview, Request Log, Providers, Models, Daily Stats) |
+| Usage | Annual heatmap (53 weeks × 7 days; click a day for tokens / requests / cost / cache hit rate / hourly trend / models; Shift-select a range to filter), custom pricing (manual overrides + choose from official models.dev prices, history recalculates), trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots; Export button for CSV (request log only) or Excel (Overview, Request Log, Providers, Models, Daily Stats) |
 | Extensions | MCP servers: add via form / template, toggle, edit, delete, import unmanaged entries from `mcp_config.json`, out-of-sync notice and resync; Prompts: CRUD presets, one active at a time, reversible enable/disable (original saved as “Raw prompt”, restored on disable), import current `AGENTS.md`, notice for other global rule files |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
@@ -531,7 +539,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 481 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 499 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

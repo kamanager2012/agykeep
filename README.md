@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 481](https://img.shields.io/badge/tests-481%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 499](https://img.shields.io/badge/tests-499%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -110,7 +110,12 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
   批次结束时按实际失败数提示。
 - **续期与重新登录**：token 由官方 agy 自己刷新；需要重新登录时提示你走官方 `agy acp --login`，本工具不代刷。
 - **用量账本**：从 agy 会话库 `gen_metadata` 逆向解析真实 token 用量（输入 / 输出 / 缓存 / 思考），
-  成本按公开 API 单价估算。
+  成本按内置价目表估算。
+- **自定义定价**：用量统计页右上「定价」可维护模型 ID / 前缀的每百万 Token 单价（输入 / 输出 / 缓存读 / 缓存写，
+  USD），保存在本机 `<配置目录>/pricing.json`（`0600`）；支持从公开价目目录 **models.dev** 拉取
+  Google / Anthropic / OpenAI 官方价格并勾选导入（只在用户点击时访问固定的公开 JSON，不上传本机数据或凭据）。
+  匹配时优先精确模型 ID，再去掉 `-high` / `-tiered` / `-orchestrator` 等后缀回退基础模型，最后按最长前缀；
+  `.` / `_` / `-` 视为等价。改价后用量统计、热力图、请求日志与导出中的历史成本自动按新价重算。
 - **请求日志**：按 cc-switch 用量页的形态做的逐请求账本——顶部「请求日志 / 供应商 / 模型」三个页签，
   表列：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 /
   总耗时 / 状态码 / 账号，可按模型、时间范围、状态码和账号筛选、分页；点一行弹出请求详情（可再跳回该会话），
@@ -314,7 +319,7 @@ agykeep serve --open        # 或者只开浏览器标签页
 | 仪表盘 | 账号健康环、额度族卡、最佳账号推荐（Gemini / Claude / 均衡）、当前账号额度、对话续接 |
 | 账号 | 分组 / 标签 / 筛选、卡片或列表、`⋯` 与点击表头排序、>12 自动分页、目标选择（cli / desktop / ide / all）+ 切号前确认与结果明细、详情（GCP 模式 / settings.json 预览 / 预检） |
 | 请求日志 | 逐请求账本（请求日志 / 供应商 / 模型三个页签）：时间 / 应用 / 供应商 / 模型 / 成本 / 新增输入 / 输出 / 缓存命中 / 缓存写入 / 命中率 / 速度 / 首字 / 总耗时 / 状态码；按模型、时间、状态码筛选，分页，点行看请求详情并回会话，列可开关；右上可导出 CSV / Excel（当前筛选或全部历史） |
-| 用量统计 | 全年热力图（53 周 × 7 天，点某天看 Token / 请求 / 成本 / 缓存命中率 / 小时趋势 / 模型分布，Shift 选区间并应用到筛选）、趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照；右上可导出 CSV（仅请求日志）/ Excel（总览、请求日志、供应商、模型、每日统计） |
+| 用量统计 | 全年热力图（53 周 × 7 天，点某天看 Token / 请求 / 成本 / 缓存命中率 / 小时趋势 / 模型分布，Shift 选区间并应用到筛选）、自定义定价（手动覆盖 + models.dev 官方价目勾选导入，改价后历史自动重算）、趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照；右上可导出 CSV（仅请求日志）/ Excel（总览、请求日志、供应商、模型、每日统计） |
 | 扩展 | MCP 服务器：表单 / 模板添加、开关、编辑、删除、从 `mcp_config.json` 导入未纳管条目、不一致提醒与重新同步；提示词：预设增删改、同时只启用一条、可逆启停（先存「原始提示词」再覆盖，停用恢复原文件）、导入当前 `AGENTS.md`、其他全局规则文件提示 |
 | 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
@@ -458,7 +463,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（481 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（499 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from . import accounts as mod_accounts
 from . import calls as mod_calls
+from . import pricing as mod_pricing
 from . import quota as mod_quota
 from . import quota_stats as mod_quota_stats
 from . import state as mod_state
@@ -144,9 +145,11 @@ def agy_token_usage(days: int = 7, force: bool = False,
         cache_key = "range:%s:%s" % (range_start.isoformat(), range_end.isoformat())
     else:
         cache_key = 0 if all_mode else days
+    pricing_sig = mod_pricing.signature()
     with mod_state._AGY_USAGE_LOCK:
         hit = mod_state._AGY_USAGE_AGG.get(cache_key)
-        if not force and hit and mod_util.now() - hit["ts"] < 120:
+        if (not force and hit and hit.get("pricing_sig") == pricing_sig
+                and mod_util.now() - hit["ts"] < 120):
             return hit["data"]
     if range_mode:
         cutoff_ts = (datetime.combine(range_start, datetime.min.time())
@@ -343,13 +346,15 @@ def agy_token_usage(days: int = 7, force: bool = False,
         "projects": project_rows[:20],
         "files_scanned": len(paths),
         "files_parsed": parsed,
-        "price_version": mod_state.MODEL_PRICE_VERSION,
+        "price_version": mod_pricing.price_version(),
+        "custom_price_count": mod_pricing.custom_count(),
         "updated": int(mod_util.now()),
         "note": "token 用量来自 agy 会话库 conversations/*.db 的 gen_metadata（protobuf 逆向解析）；"
-                "成本按公开 API 单价估算，订阅账号实际不按 token 计费。",
+                "成本按内置或自定义 API 单价估算，订阅账号实际不按 token 计费。",
     }
     with mod_state._AGY_USAGE_LOCK:
-        mod_state._AGY_USAGE_AGG[cache_key] = {"ts": mod_util.now(), "data": data}
+        mod_state._AGY_USAGE_AGG[cache_key] = {
+            "ts": mod_util.now(), "data": data, "pricing_sig": pricing_sig}
         if len(mod_state._AGY_USAGE_AGG) > 6:      # 只保留最近 6 个窗口
             for k in sorted(mod_state._AGY_USAGE_AGG, key=lambda d: mod_state._AGY_USAGE_AGG[d]["ts"])[:-6]:
                 mod_state._AGY_USAGE_AGG.pop(k, None)
@@ -453,8 +458,10 @@ def agy_token_usage_hours(hours: int = 24) -> dict:
         "files_scanned": len(cache),
         "files_parsed": parsed_files,
         "files_failed": failed_files,
+        "price_version": mod_pricing.price_version(),
+        "custom_price_count": mod_pricing.custom_count(),
         "updated": int(mod_util.now()),
-        "note": "近 24 小时按会话库 gen_metadata 的逐次生成时间戳聚合，成本仍按公开 API 单价估算。",
+        "note": "近 24 小时按会话库 gen_metadata 的逐次生成时间戳聚合，成本仍按内置或自定义 API 单价估算。",
     }
 
 
@@ -521,6 +528,8 @@ def usage_payload(store: dict, quotas: dict, days: int = 7, hours: int = 0,
         "start": range_start.strftime("%Y-%m-%d") if range_mode else "",
         "end": range_end.strftime("%Y-%m-%d") if range_mode else "",
         "range": range_mode,
+        "price_version": mod_pricing.price_version(),
+        "custom_price_count": mod_pricing.custom_count(),
         "totals": stats["totals"], "day_labels": stats["days"],
         "day_counts": [stats["days_global"].get(k, 0) for k in stats["days"]],
         "accounts": accounts, "log_dir": str(mod_state.LOG_DIR), "log_files": len(mod_calls._log_files()),
