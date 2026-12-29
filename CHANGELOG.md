@@ -5,6 +5,12 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.6（浅色主题修正：残留黑色底块改白底，表单 / 开关 / 提示可读性）
+
+- **修复浅色主题下仍为黑色的底块**：新增主题变量 `--input` / `--toggle-bg` / `--toggle-knob` / `--toast-bg` / `--toast-border` / `--toast-shadow`（深色保持原值，浅色切为白底）。账号详情弹窗的优先级 / 备注 / 分组 / 标签输入框、加密备份与口令恢复的密码框、添加账号「完整恢复 / 批量粘贴」文本域、`.ta` / `.prio input`、设置页关闭态开关、toast 提示与 `.modal .code` 代码块不再写死 `#0d1119` / `#20222b`。
+- **同步修复相关可读性**：toast 在浅色主题改用白底深字（原先深底深字几乎不可读，错误态用深红字）；`.conv-search input` 原先引用未定义的 `--input`，现随主题生效；「充足 / 偏紧 / 无权限」徽标、账号卡片百分比、用量柱顶成本值、模型行文字、会话消息 / 导入行底色、标签页与图标按钮悬停态改用语义变量或补浅色覆盖，避免浅底浅字。
+- **测试**：新增 `tests/test_light_theme.py`（主题变量双主题定义、禁止硬编码暗色背景、输入 / 开关 / toast / code 使用变量、未定义 CSS 变量守卫）；全量 `437` 项测试通过。
+
 ### 1.6.5（额度刷新可靠性与收尾优化：清过期 reauth、瞬时失败重试、保留上次额度、CLI 早停）
 
 - **成功刷新清除过期 `requires_reauth`**：能跑通官方 `agy -p /usage` 即证明凭据当前可用；此前 `fetch_quota` 只在失败时置 `requires_reauth`、成功时从不清除，导致重新可用的账号仍显示「需重新登录」并被推荐/筛选排除（审计时 4 个标记中有 3 个实际已成功取到额度）。现在成功后清 `requires_reauth` / `reauth_reason` 并经 `store_txn()` 持久化（`refresh` 命令原有清除行为保持一致）。

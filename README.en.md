@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 431](https://img.shields.io/badge/tests-431%20passing-brightgreen.svg)](#development--tests)
+[![Tests: 437](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)](#development--tests)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#compatibility--limits)
 
 [Why it is safe](#why-risk-is-low) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Common commands](#common-commands) · [中文](README.md) · [Changelog](CHANGELOG.md)
@@ -348,7 +348,7 @@ agykeep serve --open        # or just open a browser tab
 | Usage | Trends, 24-hour distribution, model share, per-model throughput, cost, project ranking, quota snapshots |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
-The header toggles light/dark theme, Chinese/English, and the Mini quick-switcher; when agy is running you can restart its sessions from the header.
+The header toggles light/dark theme, Chinese/English, and the Mini quick-switcher; when agy is running you can restart its sessions from the header. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
 
 Service operations (cross-platform `agykeep service`):
 
@@ -504,7 +504,7 @@ page, and updates may be needed.
 
 ```bash
 ./check.sh        # local gate: compileall + bash -n + web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 431 tests
+AGYCRED=none python3 -m unittest discover -s tests -v    # 437 tests
 ```
 
 - Package layout: `agykeep/` (modules split by responsibility + `web/` assets), launcher `bin/agykeep`, tests in `tests/`.

@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 431](https://img.shields.io/badge/tests-431%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 437](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -300,7 +300,7 @@ agykeep serve --open        # 或者只开浏览器标签页
 | 用量统计 | 趋势、24 小时分布、模型占比、分模型吞吐、成本、项目排行、额度快照 |
 | 设置 | 通用 / 账号 / 高级 / 关于；语言、官方 agy 登录与额度说明、账号模式与 settings.json 预览、并行实例、备份管理 / 恢复 / 清理与自检 |
 
-页面右上角可切换明暗主题、中英文与「速切小窗」；检测到 agy 在跑时可一键「重启 agy 会话」。
+页面右上角可切换明暗主题、中英文与「速切小窗」；检测到 agy 在跑时可一键「重启 agy 会话」。浅色主题下表单输入框、关闭态开关、toast 提示与对话框统一为白底，不再出现黑色底块。
 
 服务运维（跨平台 `agykeep service`）：
 
@@ -440,7 +440,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（431 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（437 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。

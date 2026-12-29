@@ -344,10 +344,10 @@ function openEncryptedBackup() {
     '<div style="display:flex;flex-direction:column;gap:10px;margin-top:14px">' +
       '<input id="bkPw" type="password" autocomplete="new-password" placeholder="' +
         esc(L('备份口令', 'Backup passphrase')) +
-        '" style="padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)">' +
+        '" style="padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--text)">' +
       '<input id="bkPw2" type="password" autocomplete="new-password" placeholder="' +
         esc(L('再输入一次确认', 'Confirm passphrase')) +
-        '" style="padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)">' +
+        '" style="padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--text)">' +
     '</div>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">' +
       '<button class="am-btn-ghost" onclick="closeModal()">' + L('取消', 'Cancel') + '</button>' +
@@ -887,7 +887,7 @@ function openBackupRestorePrompt(name, encrypted) {
         esc(L('输入备份口令（仅随本次本地请求在内存中传递，不保存、不写日志）',
                'Enter the backup passphrase (sent in memory with this local request only; never stored or logged)')) +
         '</div><input id="brPw" type="password" autocomplete="current-password" placeholder="' + esc(L('备份口令', 'Backup passphrase')) +
-        '" style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0d1119;color:var(--text)"></div>'
+        '" style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--text)"></div>'
       : '') +
     '<div id="brErr" style="margin-top:10px"></div>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap">' +
