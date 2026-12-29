@@ -350,6 +350,10 @@ class FrontendContractTest(unittest.TestCase):
         self.assert_contains("@media(max-width:900px)")
         self.assert_contains("body.nav-open .side{transform:translateX(0)}")
         self.assert_contains("body.mini-mode .side,body.mini-mode .nav-backdrop{display:none!important}")
+        # v1.7.6：整体 1440px 居中，侧栏改为容器内 sticky，不再 fixed 贴屏幕左侧
+        self.assert_contains(".app-shell{display:flex;align-items:flex-start;width:100%;max-width:1440px;margin:0 auto;padding:0 24px}")
+        self.assert_contains(".side{position:sticky;top:0;flex:none;")
+        self.assertNotIn(".app-main{margin-left:252px", self.src)
 
     def test_usage_hour_distribution_uses_bar_chart(self):
         # 24 小时分布用柱高表示用量，不再用颜色深浅。

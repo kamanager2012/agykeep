@@ -112,7 +112,7 @@ written back to the service.
 | **Preflight / diagnostics / TUI** | `preflight` read-only checks, `netcheck` DNS/TCP/TLS-handshake-only diagnostics (plus environment override check), `pick` terminal picker, `use --json` for scripts |
 | **Integrations** | MCP tools, parallel instances, desktop client window (no auto-switching) |
 | **Extensions** | Manage agy MCP servers (stdio / Streamable HTTP) and global prompt presets: import / templates / enable-disable / edit / delete; syncs to agy's `mcp_config.json` and `AGENTS.md` with pre-write backups and reversible restore (unmanaged entries untouched) |
-| **Navigation & layout** | Desktop left sidebar grouped into Overview / Analytics / Configure with icons, collapsible to a 68px icon rail with remembered state; ≤900px switches to a top hamburger button + slide-out drawer (backdrop / Esc / auto-close on navigation); header shows the current page and light/dark toggle, while Mini switcher / Restart sessions live in the sidebar footer; CN/EN and light/dark themes |
+| **Navigation & layout** | Whole page centered at a 1440px max width (side gutters, never pinned to the screen edge on wide monitors); desktop left sidebar grouped into Overview / Analytics / Configure with icons, collapsible to a 68px icon rail with remembered state; ≤900px switches to a top hamburger button + slide-out drawer (backdrop / Esc / auto-close on navigation); header shows the current page and light/dark toggle, while Mini switcher / Restart sessions live in the sidebar footer; CN/EN and light/dark themes |
 | **Risk & security** | No proxy / no sharing / no telemetry, loopback-only listener + session token, AES-256-GCM encrypted snapshots/backups, backup / rollback, CN/EN UI |
 
 - **One-command switching** — CLI (`agykeep use`), local Web UI, and desktop client window
@@ -384,7 +384,7 @@ agykeep serve --open        # or just open a browser tab
 | Extensions | MCP servers: add via form / template, toggle, edit, delete, import unmanaged entries from `mcp_config.json`, out-of-sync notice and resync; Prompts: CRUD presets, one active at a time, reversible enable/disable (original saved as “Raw prompt”, restored on disable), import current `AGENTS.md`, notice for other global rule files |
 | Settings | General / Account / Advanced / About: language, official agy login & quota notes, account mode & settings.json preview, parallel instances, backup management / restore / prune and self-check |
 
-On desktop the app uses a grouped left sidebar (collapsible to an icon rail); narrow screens switch to a top menu button plus slide-out drawer. The top-right theme button toggles light/dark, the sidebar footer hosts the Mini quick-switcher and (when agy is running) Restart agy sessions, and Chinese/English is changed in Settings → General. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
+The page sits in a centered container up to 1440px wide (with side gutters instead of touching the screen edges); on desktop the app uses a grouped left sidebar (collapsible to an icon rail); narrow screens switch to a top menu button plus slide-out drawer. The top-right theme button toggles light/dark, the sidebar footer hosts the Mini quick-switcher and (when agy is running) Restart agy sessions, and Chinese/English is changed in Settings → General. In the light theme, form inputs, off-state toggles, toasts and dialogs use white surfaces instead of leftover dark blocks.
 
 Service operations (cross-platform `agykeep service`):
 

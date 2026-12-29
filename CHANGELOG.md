@@ -5,6 +5,12 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.7.6（页面居中 1440px 容器，侧栏不再贴屏幕左边缘）
+
+- 应用外壳改为 `max-width:1440px` 居中容器（左右 24px 留白，≤1100px 收窄为 16px）；侧栏从 `position:fixed` 改为容器内 `position:sticky`，宽屏（如 1920px）下侧栏 + 内容整体居中，不再固定在屏幕最左侧，1440px 下两侧各留 24px 边距。折叠栏（68px）与移动端抽屉（≤900px 全宽、fixed 滑出）保持原有行为；迷你速切窗口恢复全宽居中。
+- 顶栏跟随 1440px 容器，只在侧栏右侧展开；内容区随容器自适应（折叠后内容区变宽），所有页面（1440 / 1920 / 1024 / 390）无横向溢出，粘性侧栏与顶栏滚动时保持可见。
+- 更新前端契约断言与文档截图；全量 `500` 项测试通过。
+
 ### 1.7.5（左侧分组导航与移动端抽屉，界面整理）
 
 - **左侧导航**：参考 cc-switch v4 的分组侧栏（同时保留 Antigravity-Manager 的视觉语言），桌面端改为 252px 左侧栏：品牌 + agykeep 版本徽标、总览（仪表盘 / 账号）、分析（请求日志 / 用量统计）、配置（扩展 / 设置）三组带图标菜单；当前页高亮并带左侧指示条；「速切小窗」「重启 agy 会话」「收起菜单」固定在侧栏底部。顶栏压缩为 54px 面包屑（`agykeep / 当前页`）+ 明暗主题图标按钮（太阳 / 月亮随主题切换），内容区更宽、留白更稳定。
