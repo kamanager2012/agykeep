@@ -34,6 +34,7 @@ async function boot() {
     syncLanguageFromState();
     renderShell();
     showPage(currentRoute());
+    if (quotaRefreshPending()) startQuotaWatch('');
     setTimeout(function () { autoCheckUpdate(); }, 2500);
   } catch (e) {
     $('#page-dashboard').innerHTML = '<div class="card">加载失败：' + esc(e.message) + '</div>';

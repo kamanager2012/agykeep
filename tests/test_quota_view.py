@@ -23,7 +23,8 @@ class QuotaViewTest(unittest.TestCase):
                       ("record_quota_history", "_all_calls", "list_conversations",
                        "agy_daemon_status", "agy_version", "notify_if_enabled",
                        "read_live_credential", "agy_running", "_log_files",
-                       "refresh_quota_in_background", "quota_all")}
+                       "refresh_quota_in_background", "quota_all",
+                       "quota_refresh_status")}
         self._orig_cache = agy._quota_cache
         agy._quota_cache = {}
         self.refreshed = []
@@ -92,6 +93,18 @@ class QuotaViewTest(unittest.TestCase):
         payload = agy.state_payload(empty)
         self.assertFalse(payload["quota_pending"])
         self.assertEqual(self.refreshed, [])
+        self.assertEqual(self.quota_all_calls, [])
+
+    def test_state_payload_reports_active_refresh(self):
+        agy.quota_refresh_status = lambda: {
+            "pending": ["a1"], "pending_count": 1, "finished_at": 0.0,
+            "last_count": 0, "last_low": []}
+        payload = agy.state_payload(self.store)
+        self.assertTrue(payload["quota_pending"])
+        self.assertEqual(payload["quota_refreshing"], ["a1"])
+        rows = {a["id"]: a for a in payload["accounts"]}
+        self.assertTrue(rows["a1"]["quota_refreshing"])
+        self.assertFalse(rows["a2"]["quota_refreshing"])
         self.assertEqual(self.quota_all_calls, [])
 
 

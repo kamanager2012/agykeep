@@ -1,4 +1,55 @@
 /* ============================== 全局动作 ============================== */
+function quotaRefreshPending(st) {
+  st = st || STATE.data || {};
+  return !!(st.quota_pending || (st.quota_refreshing && st.quota_refreshing.length));
+}
+let QUOTA_WATCH_TIMER = 0;
+let QUOTA_WATCH_ACTIVE = false;
+let QUOTA_WATCH_TRIES = 0;
+let QUOTA_WATCH_DONE = '';
+async function pollQuotaRefresh() {
+  QUOTA_WATCH_TIMER = 0;
+  QUOTA_WATCH_TRIES += 1;
+  try {
+    await refreshState(false, { keepPage: true, quotaPoll: true });
+  } catch (e) {
+    // 服务重启或暂时不可达时继续等下一轮，连接横幅会提示
+  }
+  if (quotaRefreshPending() && QUOTA_WATCH_TRIES < 300) {
+    if (!document.hidden && ['dashboard', 'accounts', 'mini'].indexOf(ROUTE) >= 0 &&
+        !($('#modal-root') && $('#modal-root').innerHTML)) {
+      const y = window.scrollY;
+      try { await loadPage(ROUTE); } catch (e) {}
+      try { window.scrollTo(0, y); } catch (e) {}
+    }
+    QUOTA_WATCH_TIMER = setTimeout(pollQuotaRefresh, 650);
+    return;
+  }
+  const timedOut = quotaRefreshPending();
+  // 刷新结束（或等待超时）：完整刷新一次，恢复按钮状态并更新非额度页面
+  try { await refreshState(false, { quotaPoll: true }); } catch (e) {}
+  QUOTA_WATCH_ACTIVE = false;
+  const msg = QUOTA_WATCH_DONE;
+  QUOTA_WATCH_DONE = '';
+  if (timedOut) {
+    toast(L('刷新仍在后台进行，请稍后刷新页面查看', 'Refresh is still running in background; reload later to check'), true);
+  } else if (msg) {
+    toast(msg);
+  }
+}
+function startQuotaWatch(doneMsg) {
+  if (doneMsg) QUOTA_WATCH_DONE = doneMsg;
+  if (QUOTA_WATCH_ACTIVE) return;
+  if (!quotaRefreshPending()) {
+    const msg = QUOTA_WATCH_DONE;
+    QUOTA_WATCH_DONE = '';
+    if (msg) toast(msg);
+    return;
+  }
+  QUOTA_WATCH_ACTIVE = true;
+  QUOTA_WATCH_TRIES = 0;
+  QUOTA_WATCH_TIMER = setTimeout(pollQuotaRefresh, 450);
+}
 async function refreshState(force, opts) {
   opts = opts || {};
   STATE.data = await api('/api/state' + (force ? '?force=1' : ''));
@@ -11,18 +62,8 @@ async function refreshState(force, opts) {
   }
   renderShell();
   if (!opts.keepPage) await loadPage(ROUTE);
-  // 额度在后台刷新：先显示缓存，4 秒后再取一次，最多重试 15 次（约 1 分钟）
-  if (STATE.data && STATE.data.quota_pending) {
-    window.__quotaRetry = (window.__quotaRetry || 0) + 1;
-    if (window.__quotaRetry <= 15 && !window.__quotaTimer) {
-      window.__quotaTimer = setTimeout(() => {
-        window.__quotaTimer = null;
-        refreshState(false, { keepPage: opts.keepPage }).catch(() => {});
-      }, 4000);
-    }
-  } else {
-    window.__quotaRetry = 0;
-  }
+  // 用户点了刷新且后台任务仍在跑：每 650ms 拉一次 /api/state，逐账号更新进度
+  if (!opts.quotaPoll && quotaRefreshPending()) startQuotaWatch('');
 }
 function markUpdateBadge(latest) {
   const link = document.querySelector('a[data-page="settings"]');
@@ -100,10 +141,17 @@ async function refreshQuota(btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await postJSON('/api/quota/refresh', {});
-    toast('已刷新 ' + r.count + ' 个账号额度');
-    await refreshState();
-  } catch (e) { toast('刷新失败：' + e.message, true); }
-  if (btn) btn.disabled = false;
+    if (!r.count) {
+      toast(L('没有可刷新的账号', 'No accounts to refresh'), true);
+      return;
+    }
+    toast(r.already_running
+      ? L('额度正在刷新中…', 'Quota refresh already running…')
+      : L('正在刷新 ' + r.count + ' 个账号额度…', 'Refreshing quota for ' + r.count + ' accounts…'));
+    await refreshState(false);
+    startQuotaWatch(L('已刷新 ' + r.count + ' 个账号额度', 'Refreshed quota for ' + r.count + ' accounts'));
+  } catch (e) { toast(L('刷新失败：', 'Refresh failed: ') + e.message, true); }
+  finally { if (btn) btn.disabled = false; }
 }
 async function checkSwitchHealth(email, startedAt) {
   // 后端切完会用新凭据跑一次 `agy models`；这里轮询结果，失败才提示
@@ -487,4 +535,3 @@ async function completeAddFlow(flow) {
   }
   // startAddFlow 已经启动 pollAdd；这里不再重复开一个轮询。
 }
-

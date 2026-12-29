@@ -17,7 +17,7 @@ import time
 
 from pathlib import Path
 
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 
 STARTED_AT = time.time()
 
@@ -615,4 +615,3 @@ AUTO_SWITCH_COOLDOWN = 600.0
 AUTO_SWITCH_MAX_HOPS = 3
 
 QUOTA_EXHAUSTED_RE = re.compile(r"RESOURCE_EXHAUSTED \(code 429\)|quota reached", re.I)
-

@@ -5,6 +5,15 @@ agykeep（原 agy-baton / agy-switch）自 0.24.x 起的版本记录（新版本
 Version history of agykeep (formerly agy-baton / agy-switch). Newest first. Historical narrative (reverse-engineering notes and
 early UI work) is preserved in [`docs/archive/readme-legacy-2026-11.md`](docs/archive/readme-legacy-2026-11.md).
 
+### 1.6.4（额度刷新体验：后台并行刷新、接口立即返回、逐账号进度）
+
+- **刷新不再阻塞界面**：`POST /api/quota/refresh` 改为启动后台任务后立即返回（毫秒级），响应含 `count` / `started` / `already_running` / `pending`；正在刷新的账号不会重复启动（`?id=` 也会返回 `already_running`）。旧版接口同步等待全部完成，8 个账号要阻塞约 10 秒且页面没有任何进度反馈。
+- **并行度提升**：`quota_all` 与后台刷新默认并发 `8`（原 `4`），可用 `AGYKEEP_QUOTA_WORKERS`（兼容 `AGY_BATON_QUOTA_WORKERS` / `AGY_SWITCH_QUOTA_WORKERS`）在 `1–16` 调整；8 个账号从两轮（约 10 秒）降为一轮（约 5–7 秒）。
+- **逐账号进度**：`GET /api/state` 新增 `quota_refreshing`（账号 ID 列表）与账号级 `quota_refreshing`，`quota_pending` 在后台刷新期间为 `true`；每完成一个账号即从 pending 移除。前端每 650ms 轮询并保持滚动位置，刷新按钮变为「刷新中…」/旋转图标，批次结束弹出完成提示；mini 小窗、设置页与账号卡片/列表同步展示刷新中状态；刷新期间刷新页面会自动续接轮询。
+- **缓存可靠落盘**：批次结束时强制 `_quota_cache_save(force=True)`，避免并发完成撞上 3 秒写盘节流导致最后几个结果只留在内存、重启后额度缓存回退。
+- **说明**：单个账号的刷新耗时仍主要来自官方 `agy -p /usage` CLI 启动与初始化网络请求（实测约 4–5 秒；`agy usage --json` 并不更快，`--server` 仅支持交互式会话），属于官方 CLI 固有开销；本次优化的是并发轮数、阻塞方式与界面反馈。
+- **测试**：`tests/test_quota_refresh_single.py` 改写为异步语义，并新增非阻塞返回、重复提交去重、并发拉取、`AGYKEEP_QUOTA_WORKERS` 校验与 `/api/state` 进度断言；`tests/test_quota_view.py` 新增刷新中状态断言；全量 `412` 项测试通过。
+
 ### 1.6.3（稳定性与热路径优化：修复文件锁异常泄漏、`/api/state` 单次读取 live 凭据）
 
 - **修复 `file_lock()` 异常泄漏**：打开锁文件失败（只读文件系统、权限不足、路径异常等）时会泄漏进程内 `RLock`，导致同进程后续所有加锁操作（`/api/state`、切号、备份、登录流程等）永久阻塞；现在 `os.open` / `flock` / 解锁 / 关闭任一步异常都会归还守护锁。此前只读配置目录下可触发 43 个 HTTP 测试连环超时（405 项耗时约 350 秒），修复后全量 408 项约 31 秒通过。

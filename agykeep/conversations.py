@@ -568,14 +568,17 @@ _LIVE_CRED_UNSET = object()
 
 def state_payload(store: dict, force_quota: bool = False, allow_background: bool = True,
                   live_cred=_LIVE_CRED_UNSET) -> dict:
+    refresh = mod_quota.quota_refresh_status()
+    refreshing_ids = set(refresh.get("pending") or [])
     if not store["accounts"]:
-        quotas, quota_pending = {}, False
+        quotas, quota_pending = {}, bool(refreshing_ids)
     elif force_quota:
-        quotas, quota_pending = mod_quota.quota_all(store, force=True), False
+        quotas, quota_pending = mod_quota.quota_all(store, force=True), bool(refreshing_ids)
     else:
         quotas = mod_quota.cached_quotas(store)
-        # 不再后台自动刷新额度：只有用户点「刷新额度」或显式 CLI 才运行官方 agy。
-        quota_pending = False
+        # 不自动后台刷新额度；只有用户点「刷新额度」后启动的后台任务会让这里为 True，
+        # 前端据此轮询 /api/state，账号完成一个就更新一个。
+        quota_pending = bool(refreshing_ids)
     mod_quota_stats.record_quota_history(store, quotas)
     try:
         mod_switch.reconcile_live(store)
@@ -605,6 +608,7 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
             "name": acct.get("name") or "",
             "plan": acct.get("plan") or "",
             "quota": quotas.get(acct["id"], {}),
+            "quota_refreshing": acct["id"] in refreshing_ids,
             "quota_flat": mod_quota_stats._annotate_burn(mod_quota_stats._flat_buckets(quotas.get(acct["id"], {})),
                                          burn.get(acct["id"]) or {}),
             "weekly_value": mod_quota_stats.quota_week_value(quotas.get(acct["id"], {}) or {}),
@@ -712,6 +716,7 @@ def state_payload(store: dict, force_quota: bool = False, allow_background: bool
         "running_count": len(running_pids),
         "settings": mod_notify.load_settings(store),
         "quota_pending": quota_pending,
+        "quota_refreshing": sorted(refreshing_ids),
         "recommend": mod_quota_stats.recommend_account(store, quotas),
         "conversations": list_conversations(8),
         "daemon": agy_daemon_status_cached() if allow_background else agy_daemon_status(),

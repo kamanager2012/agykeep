@@ -908,12 +908,12 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                 body = self._body()
                 ids = body.get("ids") if isinstance(body, dict) else None
                 with mod_util.file_lock():
-                    store = mod_accounts.get_store()
+                    store = copy.deepcopy(mod_accounts.get_store())
+                selected_ids = None
                 if one:
-                    acct = store["accounts"].get(one)
-                    if not acct:
+                    if one not in store["accounts"]:
                         return self._json({"error": "账号不存在"}, 404)
-                    quotas = {one: mod_quota.quota_for(store, acct, force=True)}
+                    selected_ids = [one]
                 elif ids is not None:
                     if (not isinstance(ids, list) or not ids or len(ids) > 200
                             or any(not isinstance(aid, str) or not aid for aid in ids)):
@@ -924,28 +924,13 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
                     if missing:
                         self._json({"error": "账号不存在: " + ", ".join(missing[:3])}, 404)
                         return
-                    quotas = mod_quota.quota_all(store, force=True, account_ids=ids)
-                else:
-                    quotas = mod_quota.quota_all(store, force=True)
-                mod_quota_stats.record_quota_history(store, quotas, min_interval=0)
-                low = []
-                try:
-                    for aid, q in quotas.items():
-                        if not isinstance(q, dict) or q.get("error"):
-                            continue
-                        acct = store["accounts"].get(aid) or {}
-                        for b in mod_quota_stats._flat_buckets(q):
-                            rem = b.get("remaining")
-                            if rem is not None and float(rem) < 0.2:
-                                low.append((mod_accounts.account_email(acct), b.get("label") or "", float(rem)))
-                                break
-                    for mail, label, rem in low[:3]:
-                        mod_import_am.notify_if_enabled(store, "额度不足",
-                                          "%s 的 %s 仅剩 %d%%" % (mail, label or "额度", round(rem * 100)),
-                                          tag="low:" + mail)
-                except Exception:
-                    pass
-                self._json({"ok": True, "count": len(quotas), "low": [x[0] for x in low]})
+                    selected_ids = ids
+                started = mod_quota.start_quota_refresh(store, account_ids=selected_ids)
+                self._json({"ok": True, "async": True,
+                            "count": started["count"],
+                            "started": started["started"],
+                            "already_running": started["already_running"],
+                            "pending": started["pending"]})
             elif path == "/api/settings":
                 payload = self._body()
                 updates = {}

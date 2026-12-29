@@ -242,6 +242,9 @@
   .icobtn:hover{background:rgba(255,255,255,.09);color:#e6ebf5}
   .icobtn.danger:hover{background:rgba(244,63,94,.16);color:#fda4af}
   .icobtn:disabled{opacity:.45;cursor:default}
+  @keyframes agySpin{to{transform:rotate(360deg)}}
+  .icobtn.spinning svg{animation:agySpin .9s linear infinite}
+  .icobtn.spinning:disabled{opacity:.8}
   .b-emerald{background:#10b981}.b-amber{background:#f59e0b}.b-rose{background:#f43f5e}.b-gray{background:#6b7280}
   .qminis{display:flex;gap:5px;flex-wrap:wrap}
   .qmini{position:relative;display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;

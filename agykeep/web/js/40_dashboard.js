@@ -7,6 +7,8 @@ function renderDashboard() {
   const agyBlocked = [];
   const liveAcct = accs.find(a => a.is_live) || null;
   const rec = st.recommend || {};
+  const qBusy = typeof quotaRefreshPending === 'function' && quotaRefreshPending();
+  const liveBusy = !!(liveAcct && liveAcct.quota_refreshing);
 
   // ---- 与 AM 一致：按「每个账号最优先的 Gemini / Claude 模型」取剩余比例 ----
   function pickPools(a) {
@@ -128,7 +130,9 @@ function renderDashboard() {
   const curPanel = '<div class="am-panel">' +
     '<div class="am-panel-h">' + ICO.check + '<span>当前账号</span>' +
       (liveAcct && tierOf(liveAcct) ? '<span class="pbadge">' + tierOf(liveAcct) + '</span>' : '') +
-      '<span class="sub-inline" style="margin-left:auto">agy CLI</span></div>' +
+      (liveBusy
+        ? '<span class="sub-inline" style="margin-left:auto;color:var(--amber)">' + L('额度刷新中…', 'Refreshing quota…') + '</span>'
+        : '<span class="sub-inline" style="margin-left:auto">agy CLI</span>') + '</div>' +
     (liveAcct ?
       '<div class="am-cur-mail">' + icon('mail') + '<span>' + esc(liveAcct.email) + '</span></div>' +
       ((liveAcct.quota_flat || []).length
@@ -200,7 +204,8 @@ function renderDashboard() {
       '<div class="am-head-actions">' +
         '<button class="am-btn-ghost" onclick="openSecurityTools()">' + L('安全与诊断', 'Security & diagnostics') + '</button>' +
         '<button class="am-btn-ghost" onclick="addAccount()">＋ 添加账号</button>' +
-        '<button class="am-btn-primary" onclick="refreshQuota(this)">刷新配额</button>' +
+        '<button class="am-btn-primary" onclick="refreshQuota(this)"' + (qBusy ? ' disabled' : '') + '>' +
+          (qBusy ? L('刷新中…', 'Refreshing…') : L('刷新配额', 'Refresh quotas')) + '</button>' +
       '</div>' +
     '</div>' +
     ecoPanel +
@@ -293,13 +298,23 @@ function acctChips(a) {
   return '<div class="achips">' + show.map(m => '<span class="achip">' + esc(m) + '</span>').join('') +
     (out.length > show.length ? '<span class="achip">+' + (out.length - show.length) + '</span>' : '') + '</div>';
 }
+function refreshAcctBtn(a, stopProp) {
+  const busy = !!a.quota_refreshing;
+  return '<button class="icobtn' + (busy ? ' spinning' : '') + '"' + (busy ? ' disabled' : '') +
+    ' title="' + esc(busy ? L('正在刷新额度…', 'Refreshing quota…') : L('刷新此账号额度', 'Refresh quota')) + '"' +
+    ' data-id="' + esc(a.id) + '" onclick="refreshOne(this.dataset.id, this)' +
+    (stopProp ? ';event.stopPropagation()' : '') + '">' + ICO.retry + '</button>';
+}
 async function refreshOne(id, btn) {
   if (btn) btn.disabled = true;
   try {
-    await postJSON('/api/quota/refresh?id=' + encodeURIComponent(id), {});
-    toast('已刷新该账号额度');
-    await refreshState();
-  } catch (e) { toast('刷新失败：' + e.message, true); }
+    const r = await postJSON('/api/quota/refresh?id=' + encodeURIComponent(id), {});
+    toast(r.already_running
+      ? L('该账号正在刷新额度…', 'This account is already refreshing…')
+      : L('正在刷新该账号额度…', 'Refreshing this account quota…'));
+    await refreshState(false);
+    startQuotaWatch(L('该账号额度已刷新', 'Account quota refreshed'));
+  } catch (e) { toast(L('刷新失败：', 'Refresh failed: ') + e.message, true); }
   if (btn) btn.disabled = false;
 }
 async function toggleDisabledRow(id, value, btn) {
@@ -419,6 +434,7 @@ function toggleAccountShowAll() {
 function renderAccounts() {
   const st = STATE.data;
   if (!st) return;
+  const qBusy = typeof quotaRefreshPending === 'function' && quotaRefreshPending();
   const qv = location.hash.split('?')[1] || '';
   if (qv.indexOf('view=list') >= 0) accountView = 'list';
   const am = /add=(oauth|live|ccswitch|batch|am)/.exec(qv);
@@ -479,7 +495,7 @@ function renderAccounts() {
     const when = (a.calls && a.calls.last_text) ? oneLine(a.calls.last_text) : '从未使用';
     const icos =
       '<button class="icobtn" title="账号详情" data-id="' + esc(a.id) + '" onclick="showDetail(this.dataset.id)">' + ICO.info + '</button>' +
-      '<button class="icobtn" title="刷新此账号额度" data-id="' + esc(a.id) + '" onclick="refreshOne(this.dataset.id, this);event.stopPropagation()">' + ICO.retry + '</button>' +
+      refreshAcctBtn(a, true) +
       '<button class="icobtn" title="' + (a.disabled ? '启用此账号' : '停用此账号（不再参与推荐）') + '" data-id="' + esc(a.id) + '" data-off="' + (a.disabled ? '0' : '1') + '" onclick="toggleDisabledRow(this.dataset.id, this.dataset.off === \'1\', this);event.stopPropagation()">' + (a.disabled ? ICO.play : ICO.pause) + '</button>' +
       (a.is_live
         ? '<button class="icobtn switchbtn" disabled title="当前使用中">当前</button>'
@@ -501,6 +517,7 @@ function renderAccounts() {
           (burnSoon(a) ? '<span class="tag warn" title="按最近几小时的消耗速度估算，重置前会用完">≈' +
             esc(burnSoon(a)) + '</span>' : '') +
           (a.is_live ? '<span class="curpill">当前</span>' : '') +
+          (a.quota_refreshing ? '<span class="tag warn">' + L('刷新中', 'Refreshing') + '</span>' : '') +
           '</div>' + orgBadges(a) + acctChips(a) + '</div>' +
       '</div>' + body +
       '<div class="card-foot"><input type="checkbox" class="acctchk" data-id="' + esc(a.id) + '" aria-label="选择账号"' +
@@ -558,12 +575,13 @@ function renderAccounts() {
           (a.ineligible_reason ? '<span class="tag bad">403</span>' : '') +
           (!a.is_live && !a.ineligible_reason ? '<span class="tag ' + s.cls + '">' + s.text + '</span>' : '') +
           (tierOf(a) ? '<span class="pbadge">' + tierOf(a) + '</span>' : '') +
+          (a.quota_refreshing ? '<span class="tag warn">' + L('刷新中', 'Refreshing') + '</span>' : '') +
         '</div>' + orgBadges(a) + acctChips(a) + '</div></div></td>' +
       '<td style="width:40%">' + bars + '</td>' +
       '<td class="muted" style="font-size:11px;line-height:1.45;white-space:nowrap">' + when + '</td>' +
       '<td><div class="icos">' +
         '<button class="icobtn" title="账号详情" data-id="' + esc(a.id) + '" onclick="showDetail(this.dataset.id)">' + ICO.info + '</button>' +
-        '<button class="icobtn" title="刷新此账号额度" data-id="' + esc(a.id) + '" onclick="refreshOne(this.dataset.id, this)">' + ICO.retry + '</button>' +
+        refreshAcctBtn(a, false) +
         '<button class="icobtn" title="' + (a.disabled ? '启用此账号' : '停用此账号') + '" data-id="' + esc(a.id) + '" data-off="' + (a.disabled ? '0' : '1') + '" onclick="toggleDisabledRow(this.dataset.id, this.dataset.off === \'1\', this)">' + (a.disabled ? ICO.play : ICO.pause) + '</button>' +
         (a.is_live ? '<button class="icobtn switchbtn" disabled title="当前使用中">当前</button>'
           : '<span class="switch-wrap">' + switchTargetSelectHtml(defaultSwitchTarget(), true) +
@@ -643,13 +661,13 @@ function renderAccounts() {
       (tierChips ? '<div class="seg" title="按订阅档位筛选">' + tierChips + '</div>' : '') +
       '<div style="flex:1"></div>' +
       (acctSel.size ? '<div class="selbar"><b>已选 ' + acctSel.size + '</b>' +
-        '<button onclick="refreshSelectedQuotas(this)">刷新所选</button>' +
+        '<button onclick="refreshSelectedQuotas(this)"' + (qBusy ? ' disabled' : '') + '>' + L('刷新所选', 'Refresh selected') + '</button>' +
         '<button onclick="batchExportAccts()">导出所选</button>' +
         '<button class="danger" onclick="batchDeleteAccts(this)">删除所选</button>' +
         '<button onclick="acctSel.clear();renderAccounts()">取消</button></div>' : '') +
       ((STATE.data && STATE.data.recommend && STATE.data.recommend.overall)
         ? '<button onclick="useBestAccount(this)" title="按当前额度挑余量最高的可用账号并切换">智能选号</button>' : '') +
-      '<button onclick="refreshQuota(this)">刷新所有</button>' +
+      '<button onclick="refreshQuota(this)"' + (qBusy ? ' disabled' : '') + '>' + (qBusy ? L('刷新中…', 'Refreshing…') : L('刷新所有', 'Refresh all')) + '</button>' +
       '<button class="primary" onclick="addAccount()">＋ 添加账号</button>' +
       '<details class="tb-more"><summary title="更多操作">⋯</summary><div class="tb-menu">' +
         sortItems +
@@ -686,6 +704,7 @@ function renderMini() {
   const st = STATE.data;
   const root = $('#page-mini');
   if (!st || !root) return;
+  const qBusy = typeof quotaRefreshPending === 'function' && quotaRefreshPending();
   const all = (st.accounts || []).slice();
   const cur = all.find(a => a.active || (st.active_id && a.id === st.active_id)) || null;
   const others = sortAccountsList(all.filter(a => !cur || a.id !== cur.id), 'overall', false);
@@ -708,6 +727,7 @@ function renderMini() {
         '<div class="mini-cur-top">' +
           '<span class="mini-email" title="' + esc(cur.email || cur.id) + '">' + esc(cur.email || cur.id) + '</span>' +
           (curTier ? '<span class="pbadge">' + esc(String(curTier).toUpperCase()) + '</span>' : '') +
+          (cur.quota_refreshing ? '<span class="achip">' + L('刷新中', 'Refreshing') + '</span>' : '') +
         '</div>' +
         '<div class="mini-bars">' +
           miniBar('Gemini 5H', fam5hRemaining(cur, 'gemini')) +
@@ -738,6 +758,7 @@ function renderMini() {
         '<div class="mini-row-name">' +
           '<span class="mini-email" title="' + esc(a.email || a.id) + '">' + esc(a.email || a.id) + '</span>' +
           (tier ? '<span class="pbadge">' + esc(String(tier).toUpperCase()) + '</span>' : '') +
+          (a.quota_refreshing ? '<span class="achip">' + L('刷新中', 'Refreshing') + '</span>' : '') +
         '</div>' +
         '<div class="mini-row-meta">' +
           fmtQ('G 5H', g) + fmtQ('C 5H', c) +
@@ -756,7 +777,10 @@ function renderMini() {
       '<div class="mini-head">' +
         '<div class="mini-brand"><span>agykeep</span><span class="pbadge">MINI</span></div>' +
         '<div class="mini-acts">' +
-          '<button type="button" class="btn sm" title="' + refreshTitle + '" onclick="refreshQuota(this)">' + refreshLbl + '</button>' +
+          '<button type="button" class="btn sm" title="' +
+            (qBusy ? esc(L('正在刷新额度…', 'Refreshing quota…')) : refreshTitle) + '"' +
+            ' onclick="refreshQuota(this)"' + (qBusy ? ' disabled' : '') + '>' +
+            (qBusy ? esc(L('刷新中…', 'Refreshing…')) : refreshLbl) + '</button>' +
           '<button type="button" class="btn sm" onclick="exitMiniMode()">' + fullViewLbl + '</button>' +
         '</div>' +
       '</div>' +
@@ -1099,12 +1123,16 @@ async function refreshSelectedQuotas(btn) {
   const ids = Array.from(acctSel);
   if (!ids.length) return;
   const old = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = L('刷新中…', 'Refreshing…'); }
   try {
     const r = await postJSON('/api/quota/refresh', { ids });
-    toast('已刷新 ' + (r.count || ids.length) + ' 个账号');
-    await refreshState();
-  } catch (e) { toast('刷新失败：' + e.message, true); }
+    const n = r.count || ids.length;
+    toast(r.already_running
+      ? L('额度正在刷新中…', 'Quota refresh already running…')
+      : L('正在刷新 ' + n + ' 个账号额度…', 'Refreshing quota for ' + n + ' accounts…'));
+    await refreshState(false);
+    startQuotaWatch(L('已刷新 ' + n + ' 个账号额度', 'Refreshed quota for ' + n + ' accounts'));
+  } catch (e) { toast(L('刷新失败：', 'Refresh failed: ') + e.message, true); }
   if (btn) { btn.disabled = false; btn.textContent = old; }
 }
 let CONFIRM_POP = null;
@@ -1218,4 +1246,3 @@ function removeAccount(btn) {
     },
   });
 }
-

@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -24,6 +25,8 @@ from . import util as mod_util
 # ---------------------------------------------------------------- 官方 agy 额度 / 续期
 
 _USAGE_TIMEOUT = 40
+_QUOTA_REFRESH_WORKERS_DEFAULT = 8
+_QUOTA_REFRESH_WORKERS_MAX = 16
 _USAGE_INTERACTIVE_MARKERS = (
     "waiting for authentication",
     "paste the authorization code",
@@ -796,6 +799,142 @@ def _quota_cache_save(force: bool = False) -> None:
 
 
 
+_QUOTA_TASK_LOCK = threading.Lock()
+_QUOTA_TASKS: dict[str, dict] = {}
+_QUOTA_REFRESH_LAST: dict = {"finished_at": 0.0, "count": 0, "low": []}
+
+
+def _quota_worker_count() -> int:
+    raw = mod_state.env_first("AGYKEEP_QUOTA_WORKERS", "AGY_BATON_QUOTA_WORKERS",
+                              "AGY_SWITCH_QUOTA_WORKERS")
+    try:
+        workers = int(raw) if raw else _QUOTA_REFRESH_WORKERS_DEFAULT
+    except ValueError:
+        workers = _QUOTA_REFRESH_WORKERS_DEFAULT
+    return max(1, min(_QUOTA_REFRESH_WORKERS_MAX, workers))
+
+
+def quota_refresh_status() -> dict:
+    """当前后台额度刷新进度（供 /api/state 与 Web UI 轮询）。"""
+    with _QUOTA_TASK_LOCK:
+        pending = sorted(_QUOTA_TASKS.keys())
+        last = dict(_QUOTA_REFRESH_LAST)
+    return {
+        "pending": pending,
+        "pending_count": len(pending),
+        "finished_at": last.get("finished_at") or 0.0,
+        "last_count": last.get("count") or 0,
+        "last_low": list(last.get("low") or []),
+    }
+
+
+def _finish_quota_refresh(store: dict, results: dict[str, dict]) -> None:
+    """刷新批次收尾：写额度历史、低额度通知、强制落盘缓存。"""
+    from . import import_am as mod_import_am
+    from . import quota_stats as mod_quota_stats
+
+    low: list[tuple[str, str, float]] = []
+    try:
+        mod_quota_stats.record_quota_history(store, results, min_interval=0)
+    except Exception:
+        pass
+    try:
+        for aid, q in results.items():
+            if not isinstance(q, dict) or q.get("error"):
+                continue
+            acct = store["accounts"].get(aid) or {}
+            for b in mod_quota_stats._flat_buckets(q):
+                rem = b.get("remaining")
+                if rem is not None and float(rem) < 0.2:
+                    low.append((mod_accounts.account_email(acct), b.get("label") or "", float(rem)))
+                    break
+        for mail, label, rem in low[:3]:
+            mod_import_am.notify_if_enabled(
+                store, "额度不足",
+                "%s 的 %s 仅剩 %d%%" % (mail, label or "额度", round(rem * 100)),
+                tag="low:" + mail)
+    except Exception:
+        pass
+    # 并发完成时 _quota_cache_save 的 3 秒节流可能把最后几个结果只留在内存；
+    # 批次结束强制写一次，避免重启后额度缓存回退到旧值。
+    _quota_cache_save(force=True)
+    with _QUOTA_TASK_LOCK:
+        _QUOTA_REFRESH_LAST.update({
+            "finished_at": mod_util.now(),
+            "count": len(results),
+            "low": [x[0] for x in low],
+        })
+
+
+def _quota_refresh_worker(store: dict, accounts: list[dict]) -> None:
+    results: dict[str, dict] = {}
+    results_lock = threading.Lock()
+    jobs: queue.Queue = queue.Queue()
+    for acct in accounts:
+        jobs.put(acct)
+
+    def run_one() -> None:
+        while True:
+            try:
+                acct = jobs.get_nowait()
+            except queue.Empty:
+                return
+            aid = acct.get("id") or ""
+            try:
+                data = quota_for(store, acct, force=True)
+            except Exception as exc:
+                data = {"error": str(exc)[:500], "groups": [], "plan": None,
+                        "tier": None, "_ts": mod_util.now()}
+                with mod_state._quota_lock:
+                    mod_state._quota_cache[aid] = data
+            with results_lock:
+                results[aid] = data
+            with _QUOTA_TASK_LOCK:
+                _QUOTA_TASKS.pop(aid, None)
+
+    try:
+        workers = min(_quota_worker_count(), len(accounts))
+        threads = [threading.Thread(target=run_one, name="agy-quota-fetch", daemon=True)
+                   for _ in range(max(1, workers))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        with _QUOTA_TASK_LOCK:
+            for acct in accounts:
+                _QUOTA_TASKS.pop(acct.get("id") or "", None)
+    _finish_quota_refresh(store, results)
+
+
+def start_quota_refresh(store: dict, account_ids=None) -> dict:
+    """启动后台强制刷新并立即返回；进度通过 quota_refresh_status() 查询。"""
+    accounts = list(store.get("accounts", {}).values())
+    if account_ids is not None:
+        wanted = set(account_ids)
+        accounts = [a for a in accounts if a.get("id") in wanted]
+    now = mod_util.now()
+    to_start: list[dict] = []
+    already: list[str] = []
+    with _QUOTA_TASK_LOCK:
+        for acct in accounts:
+            aid = acct.get("id") or ""
+            if not aid:
+                continue
+            if aid in _QUOTA_TASKS:
+                already.append(aid)
+                continue
+            _QUOTA_TASKS[aid] = {"started_at": now,
+                                 "email": mod_accounts.account_email(acct)}
+            to_start.append(acct)
+        pending = sorted(_QUOTA_TASKS.keys())
+    if to_start:
+        threading.Thread(target=_quota_refresh_worker, args=(store, to_start),
+                         name="agy-quota-refresh", daemon=True).start()
+    return {"count": len(accounts), "started": len(to_start),
+            "already_running": len(already), "pending": pending}
+
+
 def quota_for(store: dict, acct: dict, force: bool = False) -> dict:
     aid = acct["id"]
     _quota_cache_ensure_loaded()
@@ -823,7 +962,8 @@ def quota_all(store: dict, force: bool = False, account_ids=None) -> dict[str, d
     if not accounts:
         return {}
     out: dict[str, dict] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(accounts))) as pool:
+    workers = min(_quota_worker_count(), len(accounts))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(quota_for, store, a, force): a for a in accounts}
         for fut in concurrent.futures.as_completed(futures):
             acct = futures[fut]

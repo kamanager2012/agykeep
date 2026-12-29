@@ -8,6 +8,7 @@ function renderSettings() {
   const cfg = st.settings || {};
   const live = st.live || {};
   const daemon = st.daemon || {};
+  const qBusy = typeof quotaRefreshPending === 'function' && quotaRefreshPending();
   const row = (title, desc, ctrl) =>
     '<div class="set-row"><div class="set-txt"><div class="t">' + title + '</div>' +
     (desc ? '<div class="d">' + desc + '</div>' : '') + '</div><div class="set-ctrl">' + ctrl + '</div></div>';
@@ -33,7 +34,7 @@ function renderSettings() {
         row('调用日志', '解析自 agy 运行日志', UI_LANG === 'en' ? (st.calls ? st.calls.files : 0) + ' files · Last ' + esc((st.calls || {}).last_text || 'None') : (st.calls ? st.calls.files : 0) + ' 份 · 最近 ' + esc((st.calls || {}).last_text || '无')) +
       '</div>' +
       '<div class="am-panel" style="margin-top:12px"><div class="am-panel-h">' + icon('terminal') + '<span>维护操作</span></div>' +
-        row('刷新全部额度', '通过官方 agy -p /usage 重新读取 5h / 周配额', '<button class="am-btn-ghost" onclick="refreshQuota(this)">立即刷新</button>') +
+        row('刷新全部额度', '通过官方 agy -p /usage 重新读取 5h / 周配额', '<button class="am-btn-ghost" onclick="refreshQuota(this)"' + (qBusy ? ' disabled' : '') + '>' + (qBusy ? '刷新中…' : '立即刷新') + '</button>') +
         row('系统通知', '系统通知（Windows Toast / macOS 通知中心 / Linux notify-send）', toggle('notify', '系统通知')) +
         row('重启 agy 会话', '原地重启：herdr/tmux 在同一个 pane 里续接；裸终端才开新窗口', '<button class="am-btn-ghost warn" onclick="openRestartPicker(this)">重启 (' + (st.running_count || 0) + ')</button>') +
         row('清空额度快照', '删除本地 quota_history.jsonl（用量趋势重置）', '<button class="am-btn-ghost danger" onclick="clearHistory(this)">清空</button>') +

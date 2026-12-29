@@ -8,7 +8,7 @@
 [![CI](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml/badge.svg)](https://github.com/kamanager2012/agykeep/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Tests: 408](https://img.shields.io/badge/tests-408%20passing-brightgreen.svg)](#开发与测试)
+[![Tests: 412](https://img.shields.io/badge/tests-412%20passing-brightgreen.svg)](#开发与测试)
 [![Platform: Linux | macOS | WSL](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-informational.svg)](#兼容性与限制)
 
 [为什么安全](#为什么风险低) · [界面预览](#界面预览) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [全部命令](#常用命令) · [English](README.en.md) · [更新日志](CHANGELOG.md)
@@ -89,7 +89,7 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 | --- | --- |
 | **切号 + 续接** | `use` 切号后直接 `exec agy --continue`，一个动作完成；`--restart` 可抢占旧窗口；切号前自动回采旧 token 并做加密快照 |
 | **账号库** | 收录 / 官方 `agy acp --login` 添加 / 从 cc-switch、Antigravity-Manager 导入 / 分组标签 / 导出恢复 |
-| **额度与用量** | 官方 `agy -p /usage` 的 5 小时 + 周额度池、重置倒计时、逐请求账本与 token 用量 |
+| **额度与用量** | 官方 `agy -p /usage` 的 5 小时 + 周额度池、重置倒计时、逐请求账本与 token 用量；刷新在后台并行执行（默认 8 并发），接口立即返回，界面逐账号更新进度 |
 | **账本与监控** | 逐请求日志、token 用量、成本估算、用量统计、单行状态 |
 | **多端与 GCP** | `--target desktop/ide/all` 同步桌面端状态与 IDE 兼容凭据；GCP pay-as-you-go 项目模式自动同步 `settings.json` |
 | **预检 / 诊断 / TUI** | `preflight` 只读预检、`netcheck` 只做 DNS/TCP/TLS 握手的网络诊断、`pick` 终端选号、`use --json` 脚本输出 |
@@ -103,6 +103,8 @@ Antigravity CLI 一次只登录**一个** Google 账号，凭据是本地文件
 - **账号库**：收录当前 agy 登录、用官方 `agy acp --login` 授权添加、从 [cc-switch] / Antigravity-Manager 批量导入、
   粘贴 JSON、完整导出/恢复；支持分组、标签、手动排序、Toolbar `⋯` / 表头点击排序与超过 12 个自动分页。
 - **额度监控**：运行官方 `agy -p /usage`，只读展示 5 小时 / 每周额度池（Gemini 与 Claude/GPT）与重置倒计时。
+  额度刷新在后台并行执行（默认 8 并发，可用 `AGYKEEP_QUOTA_WORKERS=1..16` 调整）：点击刷新后接口立即返回，
+  页面每 650ms 轮询进度，账号完成一个更新一个，按钮显示「刷新中…」；单账号耗时仍取决于官方 CLI 启动。
 - **续期与重新登录**：token 由官方 agy 自己刷新；需要重新登录时提示你走官方 `agy acp --login`，本工具不代刷。
 - **用量账本**：从 agy 会话库 `gen_metadata` 逆向解析真实 token 用量（输入 / 输出 / 缓存 / 思考），
   成本按公开 API 单价估算。
@@ -436,7 +438,7 @@ token / 延迟来自 agy 本地会话日志，成本按公开 API 单价估算�
 
 ```bash
 ./check.sh        # 本地门禁：compileall + bash -n + Web JS node --check + ruff + unittest
-AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（408 个）
+AGYCRED=none python3 -m unittest discover -s tests -v    # 单独跑测试（412 个）
 ```
 
 - 包结构：`agykeep/`（按职责拆分的 Python 模块 + `web/` 静态资源），启动器 `bin/agykeep`，测试在 `tests/`。
